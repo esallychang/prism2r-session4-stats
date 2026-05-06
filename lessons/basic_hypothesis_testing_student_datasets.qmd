@@ -1,0 +1,1009 @@
+---
+title: "Basic Hypothesis Testing in R"
+subtitle: "Using Student-Supplied Experimental Datasets"
+author: "HAB Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Workshop overview
+
+This workshop introduces common hypothesis tests in R using datasets supplied by students. The emphasis is not only on running the correct R command, but on connecting each statistical test to an experimental question, a data structure, and a set of assumptions.
+
+By the end of the workshop, participants should be able to:
+
+-   identify the response variable and explanatory variable(s) in an experimental dataset;
+-   choose between t-tests, nonparametric alternatives, one-way ANOVA, two-way ANOVA, correlation, and simple linear regression;
+-   calculate and interpret summary statistics, including standard deviation and standard error;
+-   reshape simple Prism-style data into tidy format;
+-   interpret R output in plain language;
+-   recognise when a dataset may need a more advanced approach than the workshop can fully cover.
+
+::: callout-note
+## Teaching philosophy
+
+For this session, the goal is not to turn students into statisticians in three hours. The goal is to help them ask better questions of their data, recognise common analysis patterns, and feel more confident translating common GraphPad/Prism-style analyses into R.
+:::
+
+# Datasets used in this workshop
+
+The workshop uses four student-supplied datasets.
+
+| Dataset | Description | Main workshop uses |
+|------------------------|------------------------|------------------------|
+| `Data_Farkas.xlsx` | Y-maze behavioural data with genotype, sex, age, locomotion, and alternation score | Data inspection, t-tests, one-way/two-way ANOVA, standard error, correlation, simple linear regression |
+| `Sample data_Chenoweth.xlsx` | Prism-style time-course data with days and several treatment groups in wide format | Reshaping wide data, area under the curve, one-way ANOVA, post-hoc comparisons, multiple testing discussion |
+| `NW099_Willemsen.xlsx` | Western blot/protein stability-style dataset with CHX time points and treatment/plasmid conditions | Time-course plotting, AUC-style summaries, regression over time, interaction thinking |
+| `CFU_SA_Simoes.xls` | Bacterial count/CFU data with repeat, genotype, hours, raw counts, and log10 counts | Skewed/count data, log transformation, nonparametric tests, Kruskal-Wallis, factorial designs |
+
+# Suggested 3-hour structure
+
+| Time | Section | Main dataset(s) |
+|----------------------------:|----------------------|----------------------|
+| 0:00--0:20 | Choosing the right test | All datasets |
+| 0:20--0:45 | Inspecting, cleaning, summarising, and plotting | `Data_Farkas.xlsx` |
+| 0:45--1:10 | t-tests and nonparametric alternatives | `Data_Farkas.xlsx`, `CFU_SA_Simoes.xls` |
+| 1:10--1:45 | One-way ANOVA, AUC, and post-hoc comparisons | `Sample data_Chenoweth.xlsx` |
+| 1:45--2:15 | Two-way ANOVA and interactions | `Data_Farkas.xlsx`, `CFU_SA_Simoes.xls` |
+| 2:15--2:40 | Correlation and simple linear regression | `Data_Farkas.xlsx`, `CFU_SA_Simoes.xls` |
+| 2:40--3:00 | Time-course data and wrap-up | `Sample data_Chenoweth.xlsx`, `NW099_Willemsen.xlsx` |
+
+# Setup
+
+## Packages
+
+```{r setup}
+library(tidyverse)
+library(readxl)
+```
+
+Optional packages that may be useful:
+
+```{r optional-packages, eval=FALSE}
+# install.packages("broom")
+# install.packages("car")
+# install.packages("rstatix")
+# install.packages("ggpubr")
+```
+
+This document mostly uses base R statistical functions plus `tidyverse` and `readxl`.
+
+## File paths
+
+Place the following files in your working directory:
+
+```{r file-paths}
+farkas_file <- "Data_Farkas.xlsx"
+chenoweth_file <- "Sample data_Chenoweth.xlsx"
+willemsen_file <- "NW099_Willemsen.xlsx"
+cfu_file <- "CFU_SA_Simoes.xls"
+```
+
+Check your working directory with:
+
+```{r check-working-directory, eval=FALSE}
+getwd()
+list.files()
+```
+
+::: callout-tip
+## If R cannot find the files
+
+Either move the Excel files into your current working directory or use the full file path. In RStudio, you can also use **Session \> Set Working Directory \> Choose Directory**.
+:::
+
+# Part 1: Start with the research question
+
+## Teaching goal
+
+Students often begin by asking, "Which test should I run?" A better first question is:
+
+> What is the experimental question, and what kind of variables do I have?
+
+A useful decision process is:
+
+1.  What is the response variable?
+2.  Is the response continuous, count-based, categorical, or binary?
+3.  What are the explanatory variables?
+4.  Are the explanatory variables categorical or continuous?
+5.  Are the samples independent or paired/repeated?
+6.  How many groups or conditions are being compared?
+7.  Is there a time-course or dose-response structure?
+
+## Dataset examples
+
+| Dataset | Example question | Possible method |
+|------------------------|------------------------|------------------------|
+| Farkas | Do AD and control animals differ in alternation score? | t-test |
+| Farkas | Does alternation depend on genotype and age? | two-way ANOVA |
+| Farkas | Is locomotion associated with alternation? | correlation or linear regression |
+| Chenoweth | Do treatments differ in total response over time? | AUC + one-way ANOVA |
+| CFU | Does bacterial load differ between genotypes at a specific time point? | t-test, Wilcoxon, or Kruskal-Wallis depending on design |
+| CFU | Does bacterial load depend on genotype and time? | two-way ANOVA-style model on log10 counts |
+| Willemsen | Does protein signal decay over CHX time? | time-course plot, regression, or AUC summary |
+
+::: callout-important
+## Key message
+
+The R function is the easy part. The harder part is deciding what each row represents, what the outcome is, and which observations are independent.
+:::
+
+# Part 2: Inspecting and cleaning data
+
+## Main dataset: `Data_Farkas.xlsx`
+
+This is a good first dataset because it is close to tidy format: each row is one animal, and each column is a variable.
+
+```{r read-farkas}
+farkas <- read_excel(farkas_file, skip = 2)
+
+glimpse(farkas)
+```
+
+Inspect the first few rows:
+
+```{r inspect-farkas}
+farkas %>%
+  head()
+```
+
+The dataset includes:
+
+-   `Animal ID`: individual animal identifier;
+-   `Genotype`: control or AD;
+-   `Seria`: batch/series information;
+-   `Sex`: F or M;
+-   `Age`: 4M or 1Y;
+-   `Locomotion`: locomotor activity measure;
+-   `Alternation`: Y-maze alternation score.
+
+## Clean labels and variable types
+
+One realistic issue is that `Genotype` includes both `Control` and `CONTROL`. This is very common in real datasets and should be fixed before analysis.
+
+```{r clean-farkas}
+farkas <- farkas %>%
+  rename(
+    Animal_ID = `Animal ID`
+  ) %>%
+  mutate(
+    Genotype = str_to_title(Genotype),
+    Genotype = factor(Genotype),
+    Sex = factor(Sex),
+    Age = factor(Age),
+    Seria = factor(Seria)
+  )
+
+farkas %>%
+  count(Genotype, Age, Sex)
+```
+
+Check missing values. We can take advantage of a tidyverse shortcut to looking at missing values per variable in the whole dataset using `everything()`.
+
+```{r missing-farkas}
+alt_test %>%
+  summarise(across(everything(), ~ sum(is.na(.))))
+```
+
+::: callout-note
+## Instructor note
+
+This is a good moment to ask students what they think should happen to rows with missing values. For example, one animal has missing `Alternation`, so it will be excluded automatically from tests that use `Alternation`.
+:::
+
+# Part 3: Descriptive statistics, SD, SE, and plots
+
+## Teaching goal
+
+Before running a hypothesis test summarise and visualise the data.
+
+Use the Farkas dataset to calculate means, standard deviations, standard errors, and sample sizes.
+
+```{r farkas-summary}
+farkas_summary <- farkas %>%
+  group_by(Genotype, Age) %>%
+  summarise(
+    mean_alternation = mean(Alternation, na.rm = TRUE),
+    sd_alternation = sd(Alternation, na.rm = TRUE),
+    n = sum(!is.na(Alternation)),
+    se_alternation = sd_alternation / sqrt(n),
+    .groups = "drop"
+  )
+
+farkas_summary
+```
+
+## Standard deviation versus standard error
+
+-   **Standard deviation** describes variability among individual observations.
+-   **Standard error** describes uncertainty around the estimated mean.
+-   Standard error gets smaller as sample size increases.
+-   Error bars should always be labelled clearly.
+
+## Plot individual data points
+
+```{r plot-farkas-genotype-age}
+ggplot(farkas, aes(x = Genotype, y = Alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  facet_wrap(~ Age) +
+  labs(
+    title = "Y-maze alternation by genotype and age",
+    x = "Genotype",
+    y = "Alternation score"
+  )
+```
+
+## Plot means and standard errors
+
+```{r plot-farkas-se}
+ggplot(farkas_summary, aes(x = Genotype, y = mean_alternation)) +
+  geom_col() +
+  geom_errorbar(
+    aes(
+      ymin = mean_alternation - se_alternation,
+      ymax = mean_alternation + se_alternation
+    ),
+    width = 0.2
+  ) +
+  facet_wrap(~ Age) +
+  labs(
+    title = "Mean alternation score with standard error",
+    x = "Genotype",
+    y = "Mean alternation score"
+  )
+```
+
+::: callout-warning
+## Discussion prompt
+
+Which plot is more informative: the bar plot with SE error bars, or the boxplot with individual data points? Why? Does either give you more information about the possible significance of the test you plan to run?
+:::
+
+# Part 4: Comparing two groups with t-tests
+
+## Main dataset: `Data_Farkas.xlsx`
+
+A simple question is:
+
+> Do AD and control animals differ in alternation score?
+
+```{r farkas-t-test}
+t.test(Alternation ~ Genotype, data = farkas)
+```
+
+R uses Welch's two-sample t-test by default. This does not assume equal variances between groups.
+
+## What to interpret
+
+From the output, students should identify:
+
+-   the two groups being compared;
+-   the mean estimate for each group;
+-   the confidence interval;
+-   the p-value;
+-   whether the result answers the original question.
+
+## Equal variance version
+
+You may sometimes see this version:
+
+```{r farkas-t-test-equal-var, eval=FALSE}
+t.test(Alternation ~ Genotype, data = farkas, var.equal = TRUE)
+```
+
+This assumes that the two groups have equal variance. In many beginner workshops, it is reasonable to use Welch's t-test as the default.
+
+## Paired t-test discussion
+
+The Farkas dataset is not a paired design. Each row is a different animal, so a paired t-test would not be appropriate.
+
+A paired t-test would be appropriate for data such as:
+
+| Sample  | Before | After |
+|---------|-------:|------:|
+| Mouse 1 |   12.1 |  14.3 |
+| Mouse 2 |   10.2 |  11.8 |
+| Mouse 3 |    9.8 |  10.1 |
+
+Example code:
+
+```{r paired-t-test-example, eval=FALSE}
+t.test(df$Before, df$After, paired = TRUE)
+```
+
+::: callout-important
+## Key message
+
+A paired t-test is not just a t-test with two columns. It is used when measurements are matched within the same biological unit or experimental unit.
+:::
+
+# Part 5: Normality checks and nonparametric alternatives
+
+## Main dataset: `CFU_SA_Simoes.xls`
+
+The CFU dataset is useful for discussing nonparametric tests because count data are often skewed. This dataset includes both raw bacterial counts and log10-transformed counts.
+
+```{r read-cfu}
+cfu <- read_excel(cfu_file, sheet = "Hoja1")
+
+glimpse(cfu)
+```
+
+The main columns are:
+
+-   `Repeat`: experimental repeat;
+-   `Genotype`: genotype group;
+-   `Hours`: time point;
+-   `BactN`: raw bacterial count;
+-   `BactN_log10`: log10-transformed bacterial count.
+
+## Plot raw counts
+
+```{r plot-cfu-raw}
+ggplot(cfu, aes(x = Genotype, y = BactN)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.6) +
+  facet_wrap(~ Hours, scales = "free_y") +
+  labs(
+    title = "Raw bacterial counts by genotype and time",
+    x = "Genotype",
+    y = "Bacterial count"
+  )
+```
+
+## Plot log10 counts
+
+```{r plot-cfu-log}
+ggplot(cfu, aes(x = Genotype, y = BactN_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.6) +
+  facet_wrap(~ Hours) +
+  labs(
+    title = "Log10 bacterial counts by genotype and time",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  )
+```
+
+## Normality checks
+
+A common beginner approach is to run a Shapiro-Wilk test:
+
+```{r shapiro-cfu-example}
+cfu_8h <- cfu %>%
+  filter(Hours == 8)
+
+shapiro.test(cfu_8h$BactN_log10)
+```
+
+But this should not be used mechanically. Normality tests can be difficult to interpret with small samples, and with large samples they can flag tiny deviations from normality.
+
+Use plots as well:
+
+```{r qq-cfu}
+ggplot(cfu_8h, aes(sample = BactN_log10)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(title = "QQ plot of log10 CFU at 8 hours")
+```
+
+## Wilcoxon test for two groups
+
+If there are two genotype groups at a single time point, a Wilcoxon rank-sum test can be used as a nonparametric alternative to an independent t-test.
+
+```{r wilcox-cfu-8h}
+wilcox.test(BactN_log10 ~ Genotype, data = cfu_8h)
+```
+
+## Kruskal-Wallis test for more than two groups
+
+Kruskal-Wallis is a nonparametric alternative to one-way ANOVA when comparing more than two independent groups.
+
+```{r kruskal-cfu-example}
+kruskal.test(BactN_log10 ~ Genotype, data = cfu_8h)
+```
+
+::: callout-note
+## Instructor note
+
+In this specific CFU dataset, there may only be two genotype groups at each time point, so the Wilcoxon and Kruskal-Wallis tests address a very similar question. This is useful pedagogically because it lets you explain that Kruskal-Wallis generalises the rank-based comparison to more than two groups.
+:::
+
+# Part 6: One-way ANOVA using area under the curve
+
+## Main dataset: `Sample data_Chenoweth.xlsx`
+
+This dataset is in a Prism-style wide format. It has days in one column and multiple replicate columns for each treatment group.
+
+This makes it useful for teaching two skills:
+
+1.  reshaping wide data into tidy format;
+2.  summarising time-course data using area under the curve.
+
+## Read the raw spreadsheet
+
+The first few rows have treatment names spread across columns, similar to a GraphPad Prism export. We will read the relevant range without using the first row as ordinary column names.
+
+```{r read-chenoweth-raw}
+chen_raw <- read_excel(
+  chenoweth_file,
+  range = "B2:V11",
+  col_names = FALSE
+)
+
+chen_raw
+```
+
+## Create useful column names
+
+The first row contains treatment group labels, but only the first column for each group has the treatment name. The blank cells belong to the treatment label to their left.
+
+```{r clean-chenoweth-headers}
+headers <- chen_raw[1, ] %>%
+  unlist(use.names = FALSE) %>%
+  as.character()
+
+# Fill treatment names across blank cells
+for (i in seq_along(headers)) {
+  if (is.na(headers[i]) && i > 1) {
+    headers[i] <- headers[i - 1]
+  }
+}
+
+headers
+```
+
+Create replicate names:
+
+```{r clean-chenoweth-data}
+chen_values <- chen_raw[-1, ]
+
+rep_numbers <- ave(
+  seq_along(headers[-1]),
+  headers[-1],
+  FUN = seq_along
+)
+
+names(chen_values) <- c(
+  "Day",
+  paste0(headers[-1], "_rep", rep_numbers)
+)
+
+chen_values <- chen_values %>%
+  mutate(across(everything(), as.numeric))
+
+chen_values
+```
+
+## Reshape to tidy format
+
+```{r chenoweth-long}
+chen_long <- chen_values %>%
+  pivot_longer(
+    cols = -Day,
+    names_to = "sample",
+    values_to = "response"
+  ) %>%
+  separate(
+    sample,
+    into = c("Treatment", "Replicate"),
+    sep = "_rep"
+  ) %>%
+  mutate(
+    Replicate = as.integer(Replicate),
+    Treatment = factor(Treatment)
+  )
+
+chen_long %>%
+  head()
+```
+
+## Plot the time-course data
+
+```{r plot-chenoweth-timecourse}
+ggplot(chen_long, aes(x = Day, y = response, group = interaction(Treatment, Replicate))) +
+  geom_line(alpha = 0.4) +
+  geom_point(alpha = 0.6) +
+  facet_wrap(~ Treatment) +
+  labs(
+    title = "Time-course response by treatment",
+    x = "Day",
+    y = "Response"
+  )
+```
+
+## Calculate area under the curve
+
+Area under the curve can be useful when each replicate has repeated measurements over time and we want a single summary value per replicate.
+
+The trapezoid rule can be implemented directly:
+
+```{r auc-function}
+auc_trapezoid <- function(x, y) {
+  keep <- complete.cases(x, y)
+  x <- x[keep]
+  y <- y[keep]
+  ord <- order(x)
+  x <- x[ord]
+  y <- y[ord]
+  sum(diff(x) * (head(y, -1) + tail(y, -1)) / 2)
+}
+```
+
+Calculate AUC for each treatment replicate:
+
+```{r chenoweth-auc}
+chen_auc <- chen_long %>%
+  group_by(Treatment, Replicate) %>%
+  summarise(
+    auc = auc_trapezoid(Day, response),
+    .groups = "drop"
+  )
+
+chen_auc
+```
+
+Plot AUC by treatment:
+
+```{r plot-chenoweth-auc}
+ggplot(chen_auc, aes(x = Treatment, y = auc)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Area under the curve by treatment",
+    x = "Treatment",
+    y = "AUC"
+  )
+```
+
+## One-way ANOVA on AUC
+
+Question:
+
+> Does total response over time differ among treatment groups?
+
+```{r chenoweth-one-way-anova}
+mod_chen_auc <- aov(auc ~ Treatment, data = chen_auc)
+summary(mod_chen_auc)
+```
+
+## Post-hoc comparisons
+
+ANOVA tells us whether there is evidence of a difference somewhere among the groups. It does not tell us which groups differ.
+
+```{r chenoweth-tukey}
+TukeyHSD(mod_chen_auc)
+```
+
+::: callout-warning
+## Discussion prompt
+
+Why might analysing AUC be preferable to running a separate t-test at every time point? What information do we lose when we summarise a time course as one AUC value?
+:::
+
+# Part 7: Multiple comparisons
+
+## Teaching goal
+
+Students often want to compare many pairs of groups. This section introduces why multiple testing correction matters.
+
+Using the Chenoweth AUC values, we can run pairwise t-tests with adjusted p-values.
+
+```{r chenoweth-pairwise}
+pairwise.t.test(
+  x = chen_auc$auc,
+  g = chen_auc$Treatment,
+  p.adjust.method = "BH"
+)
+```
+
+Try a stricter correction:
+
+```{r chenoweth-pairwise-bonferroni}
+pairwise.t.test(
+  x = chen_auc$auc,
+  g = chen_auc$Treatment,
+  p.adjust.method = "bonferroni"
+)
+```
+
+## Concepts to explain
+
+-   Running many tests increases the chance of false positives.
+-   Bonferroni correction controls the family-wise error rate but can be conservative.
+-   Benjamini-Hochberg controls the false discovery rate and is common in high-throughput settings.
+-   The correction method should be chosen deliberately, not after looking at the results.
+
+# Part 8: Two-way ANOVA and interactions
+
+## Main dataset: `Data_Farkas.xlsx`
+
+Two-way ANOVA is useful when we have:
+
+-   one continuous response variable;
+-   two categorical explanatory variables;
+-   interest in both main effects and interactions.
+
+Question:
+
+> Does alternation score depend on genotype, age, or the genotype-by-age interaction?
+
+## Plot the interaction first
+
+```{r plot-farkas-interaction}
+ggplot(farkas, aes(x = Age, y = Alternation, colour = Genotype, group = Genotype)) +
+  stat_summary(fun = mean, geom = "point", size = 3) +
+  stat_summary(fun = mean, geom = "line") +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.1) +
+  labs(
+    title = "Interaction plot: genotype and age",
+    x = "Age",
+    y = "Mean alternation score"
+  )
+```
+
+## Run two-way ANOVA
+
+```{r farkas-two-way-anova}
+mod_farkas_2way <- aov(Alternation ~ Genotype * Age, data = farkas)
+summary(mod_farkas_2way)
+```
+
+The formula:
+
+```{r show-interaction-formula, eval=FALSE}
+Alternation ~ Genotype * Age
+```
+
+is shorthand for:
+
+```{r show-expanded-formula, eval=FALSE}
+Alternation ~ Genotype + Age + Genotype:Age
+```
+
+## Interpreting terms
+
+| Term           | Interpretation                                    |
+|----------------|---------------------------------------------------|
+| `Genotype`     | Is there an overall difference between genotypes? |
+| `Age`          | Is there an overall difference between ages?      |
+| `Genotype:Age` | Does the genotype effect depend on age?           |
+
+::: callout-important
+## Key message
+
+In a two-way ANOVA, the interaction term is often the most biologically interesting term. If the interaction is important, avoid over-interpreting the main effects on their own.
+:::
+
+## Second example: CFU data
+
+The CFU dataset can also be used to discuss factorial designs:
+
+> Does bacterial load depend on genotype, time, or their interaction?
+
+Use the log10-transformed counts:
+
+```{r cfu-two-way-anova}
+mod_cfu_2way <- aov(BactN_log10 ~ Genotype * factor(Hours), data = cfu)
+summary(mod_cfu_2way)
+```
+
+Plot the interaction:
+
+```{r plot-cfu-interaction}
+ggplot(cfu, aes(x = factor(Hours), y = BactN_log10, colour = Genotype, group = Genotype)) +
+  stat_summary(fun = mean, geom = "point", size = 3) +
+  stat_summary(fun = mean, geom = "line") +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.1) +
+  labs(
+    title = "Interaction plot: genotype and time",
+    x = "Hours",
+    y = "Mean log10 bacterial count"
+  )
+```
+
+## Optional: include repeat as a blocking variable
+
+Because this dataset includes `Repeat`, it may be useful to discuss experimental repeat as a batch/blocking factor.
+
+```{r cfu-blocking-example}
+mod_cfu_blocked <- aov(BactN_log10 ~ Genotype * factor(Hours) + factor(Repeat), data = cfu)
+summary(mod_cfu_blocked)
+```
+
+::: callout-note
+## Instructor note
+
+This is a good place to say that once datasets include repeated experiments, repeated measures, nested designs, or clear batch effects, linear models and mixed models may become more appropriate than simple ANOVA.
+:::
+
+# Part 9: Correlation
+
+## Main dataset: `Data_Farkas.xlsx`
+
+Question:
+
+> Are locomotion and alternation score associated?
+
+Start with a plot:
+
+```{r plot-farkas-correlation}
+ggplot(farkas, aes(x = Locomotion, y = Alternation, colour = Genotype)) +
+  geom_point(size = 2, alpha = 0.8) +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(
+    title = "Relationship between locomotion and alternation",
+    x = "Locomotion",
+    y = "Alternation score"
+  )
+```
+
+## Pearson correlation
+
+Pearson correlation tests for a linear relationship between two continuous variables.
+
+```{r farkas-pearson}
+cor.test(farkas$Locomotion, farkas$Alternation, method = "pearson")
+```
+
+## Spearman correlation
+
+Spearman correlation is rank-based and can be useful when the relationship is monotonic but not necessarily linear, or when outliers are a concern.
+
+```{r farkas-spearman}
+cor.test(farkas$Locomotion, farkas$Alternation, method = "spearman")
+```
+
+## Interpretation points
+
+Students should report:
+
+-   the correlation coefficient;
+-   the direction of the relationship;
+-   the strength of the relationship;
+-   the p-value;
+-   a reminder that correlation does not imply causation.
+
+# Part 10: Simple linear regression
+
+## Main dataset: `Data_Farkas.xlsx`
+
+Question:
+
+> Can locomotion explain variation in alternation score?
+
+```{r farkas-linear-regression}
+mod_farkas_lm <- lm(Alternation ~ Locomotion, data = farkas)
+summary(mod_farkas_lm)
+```
+
+## What to interpret
+
+-   The intercept is the predicted alternation score when locomotion is zero.
+-   The slope is the expected change in alternation score for a one-unit increase in locomotion.
+-   The p-value for the slope tests whether the slope is different from zero.
+-   R-squared describes the proportion of variation in the response explained by the model.
+
+## Second example: CFU over time
+
+If `Hours` is treated as a continuous predictor, we are asking whether log10 CFU changes linearly over time.
+
+```{r cfu-linear-time}
+mod_cfu_time <- lm(BactN_log10 ~ Hours, data = cfu)
+summary(mod_cfu_time)
+```
+
+Include genotype and an interaction:
+
+```{r cfu-linear-time-genotype}
+mod_cfu_time_genotype <- lm(BactN_log10 ~ Hours * Genotype, data = cfu)
+summary(mod_cfu_time_genotype)
+```
+
+Compare this to treating time as a categorical variable:
+
+```{r cfu-time-factor}
+mod_cfu_time_factor <- lm(BactN_log10 ~ factor(Hours) * Genotype, data = cfu)
+summary(mod_cfu_time_factor)
+```
+
+::: callout-tip
+## Teaching point
+
+`Hours` as numeric asks about a trend over time. `factor(Hours)` asks about differences among time points without assuming a linear trend.
+:::
+
+# Part 11: Time-course data and protein stability
+
+## Main dataset: `NW099_Willemsen.xlsx`
+
+This dataset includes western blot/protein stability-style data with CHX time points. The `Prism` sheet is a compact summary that is useful for teaching.
+
+## Read the Prism sheet
+
+```{r read-willemsen-prism}
+nw_raw <- read_excel(
+  willemsen_file,
+  sheet = "Prism",
+  range = "A1:M5",
+  col_names = FALSE
+)
+
+nw_raw
+```
+
+## Reshape the Prism sheet
+
+The first row contains condition names and the second row contains experiment IDs. We can fill the condition labels across the blank columns.
+
+```{r willemsen-clean}
+nw_condition <- nw_raw[1, ] %>%
+  unlist(use.names = FALSE) %>%
+  as.character()
+
+for (i in seq_along(nw_condition)) {
+  if (is.na(nw_condition[i]) && i > 1) {
+    nw_condition[i] <- nw_condition[i - 1]
+  }
+}
+
+nw_experiment <- nw_raw[2, ] %>%
+  unlist(use.names = FALSE) %>%
+  as.character()
+
+nw_values <- nw_raw[-c(1, 2), ]
+
+names(nw_values) <- c(
+  "CHX_min",
+  paste0(nw_condition[-1], "__", nw_experiment[-1])
+)
+
+nw_values <- nw_values %>%
+  mutate(across(everything(), as.numeric))
+
+nw_long <- nw_values %>%
+  pivot_longer(
+    cols = -CHX_min,
+    names_to = "sample",
+    values_to = "percent_NGN3"
+  ) %>%
+  separate(
+    sample,
+    into = c("Condition", "Experiment"),
+    sep = "__"
+  ) %>%
+  mutate(
+    Condition = str_squish(Condition),
+    Experiment = factor(Experiment)
+  )
+
+nw_long
+```
+
+## Plot protein signal over time
+
+```{r plot-willemsen-timecourse}
+ggplot(nw_long, aes(x = CHX_min, y = percent_NGN3, colour = Condition, group = interaction(Condition, Experiment))) +
+  geom_line(alpha = 0.5) +
+  geom_point(size = 2) +
+  labs(
+    title = "NGN3 signal over CHX time",
+    x = "CHX time (minutes)",
+    y = "% NGN3"
+  )
+```
+
+## AUC summary
+
+Because the same experiment contributes multiple time points, one simple workshop-level approach is to summarise each experiment/condition with a single AUC value.
+
+```{r willemsen-auc}
+nw_auc <- nw_long %>%
+  group_by(Condition, Experiment) %>%
+  summarise(
+    auc = auc_trapezoid(CHX_min, percent_NGN3),
+    .groups = "drop"
+  )
+
+nw_auc
+```
+
+Plot AUC values:
+
+```{r plot-willemsen-auc}
+ggplot(nw_auc, aes(x = Condition, y = auc)) +
+  geom_point(size = 3, alpha = 0.8) +
+  labs(
+    title = "AUC summary of NGN3 signal",
+    x = "Condition",
+    y = "AUC"
+  ) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+## Regression-style question
+
+We can also ask whether signal decreases over time:
+
+```{r willemsen-regression}
+mod_nw_time <- lm(percent_NGN3 ~ CHX_min * Condition, data = nw_long)
+summary(mod_nw_time)
+```
+
+::: callout-warning
+## Caution
+
+This simple regression treats each time point as an observation. In a more advanced analysis, repeated measurements from the same experiment may need to be handled explicitly, for example using a mixed-effects model. For this introductory workshop, the key teaching point is to recognise the repeated/time-course structure.
+:::
+
+# Part 12: Choosing the right test practice
+
+Use this table as a final small-group activity. Ask students to fill in the suggested test and R formula before revealing the examples.
+
+| Dataset | Question | Suggested method | Example R formula/function |
+|------------------|------------------|------------------|------------------|
+| Farkas | Do AD and control animals differ in alternation? | t-test | `t.test(Alternation ~ Genotype, data = farkas)` |
+| Farkas | Does alternation depend on genotype and age? | two-way ANOVA | `aov(Alternation ~ Genotype * Age, data = farkas)` |
+| Farkas | Is locomotion associated with alternation? | correlation | `cor.test(farkas$Locomotion, farkas$Alternation)` |
+| Farkas | Can locomotion predict alternation? | simple linear regression | `lm(Alternation ~ Locomotion, data = farkas)` |
+| Chenoweth | Do treatments differ in total response over time? | AUC + one-way ANOVA | `aov(auc ~ Treatment, data = chen_auc)` |
+| Chenoweth | Which treatments differ from each other? | post-hoc test | `TukeyHSD(mod_chen_auc)` |
+| CFU | Do genotypes differ at 8 hours? | Wilcoxon or t-test on log10 counts | `wilcox.test(BactN_log10 ~ Genotype, data = cfu_8h)` |
+| CFU | Does bacterial load depend on genotype and time? | two-way ANOVA-style model | `aov(BactN_log10 ~ Genotype * factor(Hours), data = cfu)` |
+| Willemsen | Does NGN3 signal decrease over CHX time? | time-course plot or regression | `lm(percent_NGN3 ~ CHX_min * Condition, data = nw_long)` |
+| Willemsen | Do conditions differ in total protein signal over time? | AUC summary | `aov(auc ~ Condition, data = nw_auc)` |
+
+# Part 13: Suggested reporting language
+
+## t-test
+
+> We compared alternation scores between AD and control animals using Welch's two-sample t-test. The test estimated the difference in mean alternation score between groups and returned a p-value of `r "[insert p-value]"`. This suggests that `r "[insert interpretation]"`.
+
+## One-way ANOVA
+
+> We used one-way ANOVA to test whether AUC differed among treatment groups. The ANOVA tested the null hypothesis that all treatment groups had the same mean AUC. Because the ANOVA indicated `r "[insert result]"`, we then used Tukey's post-hoc test to identify which treatment groups differed.
+
+## Two-way ANOVA
+
+> We used two-way ANOVA to test the effects of genotype, age, and their interaction on alternation score. The interaction term tests whether the effect of genotype differs by age. This is important because a significant interaction would mean that the genotype effect should be interpreted separately within each age group.
+
+## Correlation
+
+> We tested the association between locomotion and alternation score using Pearson correlation. The correlation coefficient describes the direction and strength of the linear relationship, while the p-value tests whether the correlation is significantly different from zero.
+
+## Linear regression
+
+> We used simple linear regression to model alternation score as a function of locomotion. The slope estimates the expected change in alternation score for each one-unit increase in locomotion.
+
+# Part 14: Instructor wrap-up
+
+Key messages to reinforce at the end:
+
+1.  Always plot the data before running a test.
+2.  Identify the response variable and explanatory variable(s).
+3.  Use t-tests for two-group comparisons, ANOVA for multi-group/factorial comparisons, and regression/correlation for continuous relationships.
+4.  Do not run many uncorrected t-tests without considering multiple testing.
+5.  Time-course and repeated-measures data often need extra care.
+6.  R output is only useful when connected back to the experimental question.
+
+::: callout-tip
+## Final prompt for students
+
+For your own dataset, write one sentence for each of the following:
+
+1.  My response variable is...
+2.  My main explanatory variable is...
+3.  My observations are independent/paired/repeated because...
+4.  The test or model I think I need is...
+5.  The plot I should make before testing is...
+:::

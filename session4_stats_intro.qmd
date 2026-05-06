@@ -1,0 +1,339 @@
+---
+title: "session4_statsinR_ttest"
+format: html
+editor: visual
+---
+
+# Part 1: Choosing a test.
+
+Students often begin by asking, "Which test should I run?" A better first question is:
+
+> What is the experimental question, and what kind of variables do I have?
+
+A useful decision process is:
+
+1.  What is the response variable?
+2.  Is the response continuous, count-based, categorical, or binary?
+3.  What are the explanatory variables?
+4.  Are the explanatory variables categorical or continuous?
+5.  Are the samples independent or paired/repeated?
+6.  How many groups or conditions are being compared?
+7.  Is there a time-course or dose-response structure?
+
+::: callout-note
+**The R function is the easy part. The harder part is deciding what each row represents, what the outcome is, and which observations are independent.**
+:::
+
+# Datasets used in this workshop
+
+The workshop uses four student-supplied datasets.
+
+| Dataset | Description | Main workshop uses |
+|------------------------|------------------------|------------------------|
+| `Data_Farkas.xlsx` | Y-maze behavioural data with genotype, sex, age, locomotion, and alternation score | Data inspection, t-tests, one-way/two-way ANOVA, standard error, correlation, simple linear regression |
+| `Sample data_Chenoweth.xlsx` | Prism-style time-course data with days and several treatment groups in wide format | Reshaping wide data, area under the curve, one-way ANOVA, post-hoc comparisons, multiple testing discussion |
+| `NW099_Willemsen.xlsx` | Western blot/protein stability-style dataset with CHX time points and treatment/plasmid conditions | Time-course plotting, AUC-style summaries, regression over time, interaction thinking |
+| `CFU_SA_Simoes.xls` | Bacterial count/CFU data with repeat, genotype, hours, raw counts, and log10 counts | Skewed/count data, log transformation, nonparametric tests, Kruskal-Wallis, factorial designs |
+
+# Part 2: Inspecting and cleaning data
+
+Let's read in our first data set and take a look. We will first obtain the Excel file from GitHub and then read it in a function from the `readxl` package. It is helpful to look at the Excel file before reading it in to pick what arguments to use.
+
+```{r}
+# INSERT INSTRUCTIONS FOR DOWNLOAD HERE 
+```
+
+Do you think we need to read in the first two lines? Probably not!
+
+```{r}
+alt_test <- read_excel("data/Data_Farkas.xlsx", skip = 2)
+
+```
+
+Use your favorite function for looking at a new data table. \
+
+```{r}
+
+```
+
+The dataset includes:
+
+-   `Animal ID`: individual animal identifier;
+-   `Genotype`: control or AD;
+-   `Seria`: batch/series information;
+-   `Sex`: F or M;
+-   `Age`: 4M or 1Y;
+-   `Locomotion`: locomotor activity measure;
+-   `Alternation`: Y-maze alternation score.
+
+::: callout-note
+## Discussion: Do we need to clean?
+
+After taking a look at `alt_test` dataframe, are there any obvious issues that we need to deal with? As per our discussion of tidyverse and graphing in previous exercises, these statistical tests rely on data being formatted in a tidy fashion: Observations in rows, variables in columns. **Is our data set in tidy format?**
+:::
+
+## Clean labels and variable types
+
+**Potential Issue 1:** **Column Name**
+
+It will be very hard to work with the `Animal ID` column as-is with the space in the name. This can cause issues with downstream steps referring to this column. Let's use a `tidyverse` function to modify this name.
+
+#### Exercise 1: Use tidyverse commands you remember! 
+
+```{r}
+alt_test <- alt_test %>%
+  ______(
+    ______ = `_______`
+  )
+```
+
+One issue is that `Genotype` includes both `Control` and `CONTROL`. This is very common in real datasets and should be fixed before analysis. We can take advantage of a multi-statement `mutate` command to:
+
+-   Convert all `Genotype` values to `title case` where only the first sentence of each word is capitalized
+
+-   Make sure that we've converted appropriate variables to Factors, which can help in statistical testing an plotting later.
+
+```{r}
+alt_test <- alt_test %>%
+  mutate(
+    Genotype = str_to_title(Genotype),
+    Genotype = factor(Genotype),
+    Sex = factor(Sex),
+    Age = factor(Age),
+    Seria = factor(Seria)
+  )
+```
+
+Finally, we should check for missing values. We can take advantage of a tidyverse shortcut to looking at missing values per variable in the whole dataset using `everything()`:
+
+```{r}
+alt_test %>%
+  summarise(across(everything(), ~ sum(is.na(.))))
+```
+
+::: callout-note
+## Discussion
+
+This is a good moment to think about should happen to rows with missing values. For example, one animal has missing `Alternation`, so it will be excluded automatically from tests that use `Alternation`.
+:::
+
+# Part 3: Descriptive statistics: SD, SE, and plots
+
+Before running a hypothesis test to summarise and visualise the data to identify patterns and detect anything more unusual in the data. Let's use our current dataset to calculate means, standard deviations, standard errors, and sample sizes.
+
+## Quick review: Standard deviation versus standard error
+
+-   **Standard deviation** describes variability among individual observations.
+-   **Standard error** describes uncertainty around the estimated mean. *It is calculated as the sample standard deviation divided by the square root of the sample size.* Standard error gets smaller as sample size increases.
+
+Both standard deviation and standard error are often shown in biological papers, but they answer different questions.
+
+| Quantity | What it describes | Formula | Interpretation |
+|------------------|------------------|------------------|------------------|
+| Standard deviation | Spread of individual observations | `sd(x)` | How variable are the animals within a group? |
+| Standard error | Uncertainty in the estimated mean | `sd(x) / sqrt(n)` | How precisely have we estimated the group mean? |
+
+::: callout-note
+## Exercise 2: Use group_by() and summarize() to calculate these metrics by Genotype and Age for the Alternation variable
+
+Another quick `tidyverse` practice using some functions that hopefully are starting to seem familiar. Note you have to convert the formula for standard error to something R can understand as part of the command. Remember `na.rm = TRUE` where appropriate!
+:::
+
+```{r} # Fill in the rest of the command here}
+
+alt_data_summary <- alt_data %>%
+  group_by(______, ______) %>%
+  summarise(
+    mean_alternation = mean(__________),
+    sd_alternation = sd(___________),
+    n = sum(!is.na(Alternation)),
+    se_alternation = _________ / ____________,
+    .groups = "drop"
+  )
+
+alt_data_summary
+
+```
+
+## Plotting: What type of data visualization? 
+
+#### Option 1: Plot individual data points
+
+Don't worry, we will review what these different arguments from `ggplot()` mean.
+
+```{r plot-genotype-age}
+ggplot(alt_test, aes(x = Genotype, y = Alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  facet_wrap(~ Age) +
+  labs(
+    title = "Y-maze alternation by genotype and age",
+    x = "Genotype",
+    y = "Alternation score"
+  )
+```
+
+#### Option 2: Plot means and standard errors
+
+Now we will make use of our summary table!
+
+```{r}
+ggplot(alt_test_summary, aes(x = Genotype, y = mean_alternation)) +
+  geom_col() +
+  geom_errorbar(
+    aes(
+      ymin = mean_alternation - se_alternation,
+      ymax = mean_alternation + se_alternation
+    ),
+    width = 0.2
+  ) +
+  facet_wrap(~ Age) +
+  labs(
+    title = "Mean alternation score with standard error",
+    x = "Genotype",
+    y = "Mean alternation score"
+  )
+```
+
+::: callout-note
+## Discussion: Which plot? 
+
+Which plot is more informative: the bar plot with SE error bars, or the boxplot with individual data points? Why? Does either give you more information about the possible significance of the test you plan to run?
+:::
+
+# Part 4: Comparing two groups with t-tests
+
+For this section, our main research question is:
+
+> **Do Control and AD animals differ in Y-maze alternation score?**
+
+The outcome variable is:
+
+-   `alternation`
+
+The grouping variable is:
+
+-   `genotype`
+
+This is a two-group comparison because there are two genotype groups after cleaning:
+
+```{r}
+farkas_alt %>%
+  distinct(genotype)
+```
+
+## What does a two-sample t-test test?
+
+A two-sample t-test asks whether the means of two groups are different enough, relative to the variation in the data, that the observed difference would be surprising if the true group means were equal.
+
+For this dataset:
+
+-   **Null hypothesis:** the mean alternation score is the same in Control and AD animals.
+-   **Alternative hypothesis:** the mean alternation score differs between Control and AD animals.
+
+In notation:
+
+\[ H_0: \mu*{Control} =* \mu{AD} \]
+
+\[ H_A: \mu*{Control}* \neq \mu{AD} \]
+
+The t-test produces:
+
+-   an estimated difference between group means;
+-   a t statistic;
+-   degrees of freedom
+-   a p-value;
+-   a confidence interval for the difference between means.
+
+## Independent or paired t-test?
+
+There are two common types of t-tests for comparing two groups:
+
+| Test | Use when | Example |
+|------------------------|------------------------|------------------------|
+| Independent two-sample t-test | The observations in one group are independent of observations in the other group | Different animals in Control and AD groups |
+| Paired t-test | Each observation in one group is matched to a specific observation in the other group | Before/after measurement from the same animal |
+
+The Farkas comparison is an **independent two-sample comparison** because Control and AD are different animals. There is no one-to-one pairing between animals across groups.
+
+### Welch's t-test: R's default
+
+Run the default t-test in R. Note that we are using the `t.test` function in Base R and will save the results of the test in an object called `t_welch` to
+
+```{r welch-test}
+t_welch <- t.test(Alternation ~ Genotype, data = alt_test)
+
+t_welch
+```
+
+By default, R runs **Welch's two-sample t-test** for two independent groups.
+
+### Why does R use Welch's t-test by default?
+
+There are two common versions of the independent two-sample t-test:
+
+| Test | Assumes equal variances? | R code |
+|----------------------|----------------------------:|----------------------|
+| Welch's t-test | No | `t.test(y ~ group, data = df)` |
+| Student's t-test / pooled t-test | Yes | `t.test(y ~ group, data = df, var.equal = TRUE)` |
+
+: Welch's t-test is usually a safer default because it does **not** require the two groups to have the same variance. It allows each group to have its own standard deviation.
+
+This matters because biological data often have unequal variation between groups. Welch's t-test adjusts the calculation of the standard error and the degrees of freedom to account for unequal variances. This means that the degrees of freedom are often not a whole number in Welch's test, which is is normal.
+
+```{r}
+# Check out this tidyverse way of re-arranging your t-test output! 
+tidy(t_welch)
+```
+
+The columns from `broom::tidy()` include:
+
+| Column                  | Meaning                    |
+|-------------------------|----------------------------|
+| `estimate1`             | Mean of the first group    |
+| `estimate2`             | Mean of the second group   |
+| `statistic`             | t statistic                |
+| `p.value`               | p-value                    |
+| `parameter`             | degrees of freedom         |
+| `conf.low`, `conf.high` | confidence interval        |
+| `method`                | version of the t-test used |
+
+### Student's t-test: equal variances assumed
+
+For comparison, run the version of the t-test that assumes equal variances.
+
+```{r student-test}
+t_student <- t.test(Alternation ~ Genotype, data = alt_test, var.equal = TRUE)
+
+t_student
+```
+
+Compare the two tests:
+
+```{r compare-tests}
+bind_rows(
+  tidy(t_welch) %>% mutate(test = "Welch t-test"),
+  tidy(t_student) %>% mutate(test = "Student t-test")
+) %>%
+  select(test, estimate1, estimate2, statistic, parameter, p.value, conf.low, conf.high)
+```
+
+## Interpretation
+
+The two tests often give similar answers when:
+
+-   group sample sizes are similar;
+-   group variances are similar;
+-   there are no extreme outliers.
+
+They can give noticeably different answers when:
+
+-   group variances are very different;
+-   group sample sizes are unequal;
+-   the smaller group has the larger variance.
+
+::: callout-tip
+## Practical recommendation
+
+For most introductory biological data analyses, Welch's t-test is a good default for independent two-group comparisons unless there is a strong reason to assume equal variances.
+:::

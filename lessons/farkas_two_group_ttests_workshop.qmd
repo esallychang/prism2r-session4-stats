@@ -1,0 +1,863 @@
+---
+title: "Comparing Two Groups with t-tests in R"
+subtitle: "Using the Farkas Y-maze dataset"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    embed-resources: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+This lesson focuses on one of the most common analysis questions in experimental biology:
+
+> **Do two groups differ in a continuous outcome?**
+
+We will use the student-supplied **Farkas Y-maze dataset** to compare outcomes between animal groups. The main example will ask whether **alternation score** differs between **Control** and **AD** animals.
+
+Along the way, we will cover:
+
+-   how to inspect and clean a dataset before testing;
+-   what a t-test is actually testing;
+-   the difference between Student's t-test and Welch's t-test;
+-   assumptions of t-tests;
+-   how to check assumptions using plots and summaries;
+-   how to interpret R output;
+-   when to consider nonparametric alternatives;
+-   how to report results clearly.
+
+## Learning objectives
+
+By the end of this section, students should be able to:
+
+1.  Decide whether a two-sample t-test is appropriate for a research question.
+2.  Explain the difference between an independent t-test and a paired t-test.
+3.  Explain why R's default `t.test()` uses Welch's two-sample t-test.
+4.  Check t-test assumptions using plots and summary statistics.
+5.  Run and interpret Welch's t-test in R.
+6.  Run a Student's t-test when equal variances are justified.
+7.  Recognise when a Wilcoxon rank-sum test may be a useful alternative.
+8.  Report a two-group comparison in plain language.
+
+# Setup
+
+## Packages
+
+We will use a small set of packages for reading Excel files, manipulating data, plotting, and tidying model output.
+
+```{r setup}
+library(tidyverse)
+library(readxl)
+library(broom)
+```
+
+If these packages are not installed, run this once in the Console:
+
+```{r install-packages, eval=FALSE}
+install.packages(c("tidyverse", "readxl", "broom"))
+```
+
+## Read in the data
+
+The Farkas dataset is an Excel workbook. It contains a small header above the actual column names, so we use `skip = 2` to start reading from the correct row.
+
+```{r read-data}
+farkas_raw <- read_excel("Data_Farkas.xlsx", skip = 2)
+
+farkas_raw
+```
+
+## Inspect the data
+
+Before running any statistical test, inspect the data structure.
+
+```{r inspect-data}
+glimpse(farkas_raw)
+```
+
+The key columns are:
+
+| Column        | Meaning                   | Type of variable                |
+|---------------|---------------------------|---------------------------------|
+| `Animal ID`   | Animal identifier         | ID variable                     |
+| `Genotype`    | Control or AD group       | Categorical predictor           |
+| `Seria`       | Experimental series/batch | Categorical or batch variable   |
+| `Sex`         | Female or male            | Categorical predictor           |
+| `Age`         | Age group, e.g. 4M or 1Y  | Categorical predictor           |
+| `Locomotion`  | Locomotion measure        | Continuous outcome or covariate |
+| `Alternation` | Y-maze alternation score  | Continuous outcome              |
+
+# Clean the dataset
+
+## Rename columns
+
+Column names with spaces are allowed in R, but they make code slightly more awkward because you need backticks, for example `` `Animal ID` ``. For teaching, it is often easier to standardise names.
+
+```{r clean-names}
+farkas <- farkas_raw %>%
+  rename(
+    animal_id = `Animal ID`,
+    genotype = Genotype,
+    series = Seria,
+    sex = Sex,
+    age = Age,
+    locomotion = Locomotion,
+    alternation = Alternation
+  )
+```
+
+## Clean inconsistent labels
+
+Look at the genotype labels.
+
+```{r inspect-genotype-labels}
+farkas %>%
+  count(genotype)
+```
+
+Notice that the dataset contains both `Control` and `CONTROL`. R treats these as different groups, even though they mean the same thing. We should clean this before analysis.
+
+```{r clean-labels}
+farkas <- farkas %>%
+  mutate(
+    genotype = str_to_title(genotype),
+    genotype = factor(genotype),
+    sex = factor(sex),
+    age = factor(age),
+    series = factor(series)
+  )
+
+farkas %>%
+  count(genotype)
+```
+
+## Check missing values
+
+```{r check-missing}
+farkas %>%
+  summarise(
+    n_rows = n(),
+    missing_alternation = sum(is.na(alternation)),
+    missing_locomotion = sum(is.na(locomotion))
+  )
+```
+
+There is at least one missing alternation value. This matters because `t.test()` will automatically remove missing values from the analysis. We should be aware of how many observations are actually being used.
+
+```{r analysis-dataset}
+farkas_alt <- farkas %>%
+  filter(!is.na(alternation))
+
+farkas_alt %>%
+  count(genotype)
+```
+
+::: callout-tip
+## Teaching point
+
+Missing values are not necessarily a problem, but they should never be invisible. Always check how many observations are used in the statistical test.
+:::
+
+# The research question
+
+For this section, our main research question is:
+
+> **Do Control and AD animals differ in Y-maze alternation score?**
+
+The outcome variable is:
+
+-   `alternation`
+
+The grouping variable is:
+
+-   `genotype`
+
+This is a two-group comparison because there are two genotype groups after cleaning:
+
+```{r genotype-groups}
+farkas_alt %>%
+  distinct(genotype)
+```
+
+# Step 1: Plot the data first
+
+Before running a t-test, visualise the data.
+
+```{r plot-box-jitter}
+ggplot(farkas_alt, aes(x = genotype, y = alternation)) +
+  geom_boxplot(width = 0.5, outlier.shape = NA) +
+  geom_jitter(width = 0.08, height = 0, alpha = 0.8, size = 2) +
+  labs(
+    x = "Genotype",
+    y = "Alternation score",
+    title = "Y-maze alternation score by genotype"
+  ) +
+  theme_classic()
+```
+
+## What to look for
+
+When comparing two groups, ask:
+
+1.  Are the group centres different?
+2.  Is one group much more variable than the other?
+3.  Are there strong outliers?
+4.  Are sample sizes similar?
+5.  Does the response look roughly continuous?
+
+::: callout-note
+## Discussion prompt
+
+Based only on the plot, do you expect the t-test to find strong evidence of a difference between the groups? Why or why not?
+:::
+
+# Step 2: Summarise the groups
+
+```{r group-summary}
+farkas_alt %>%
+  group_by(genotype) %>%
+  summarise(
+    n = n(),
+    mean = mean(alternation),
+    sd = sd(alternation),
+    se = sd / sqrt(n),
+    median = median(alternation),
+    iqr = IQR(alternation),
+    min = min(alternation),
+    max = max(alternation),
+    .groups = "drop"
+  )
+```
+
+## Standard deviation vs standard error
+
+Both standard deviation and standard error are often shown in biological papers, but they answer different questions.
+
+| Quantity | What it describes | Formula | Interpretation |
+|------------------|------------------|------------------|------------------|
+| Standard deviation | Spread of individual observations | `sd(x)` | How variable are the animals within a group? |
+| Standard error | Uncertainty in the estimated mean | `sd(x) / sqrt(n)` | How precisely have we estimated the group mean? |
+
+::: callout-warning
+## Common mistake
+
+Standard error is usually smaller than standard deviation. Showing SE bars can make the data look less variable than they really are, especially when the sample size is large. Always label error bars clearly.
+:::
+
+# What does a two-sample t-test test?
+
+A two-sample t-test asks whether the means of two groups are different enough, relative to the variation in the data, that the observed difference would be surprising if the true group means were equal.
+
+For this dataset:
+
+-   **Null hypothesis:** the mean alternation score is the same in Control and AD animals.
+-   **Alternative hypothesis:** the mean alternation score differs between Control and AD animals.
+
+In notation:
+
+\[ H_0: \mu*{Control} =* \mu{AD} \]
+
+\[ H_A: \mu*{Control}* \neq \mu{AD} \]
+
+The t-test produces:
+
+-   an estimated difference between group means;
+-   a t statistic;
+-   degrees of freedom;
+-   a p-value;
+-   a confidence interval for the difference between means.
+
+# Independent or paired t-test?
+
+There are two common types of t-tests for comparing two groups:
+
+| Test | Use when | Example |
+|------------------------|------------------------|------------------------|
+| Independent two-sample t-test | The observations in one group are independent of observations in the other group | Different animals in Control and AD groups |
+| Paired t-test | Each observation in one group is matched to a specific observation in the other group | Before/after measurement from the same animal |
+
+The Farkas comparison is an **independent two-sample comparison** because Control and AD are different animals. There is no one-to-one pairing between animals across groups.
+
+::: callout-important
+## Key point
+
+Do **not** use a paired t-test just because the sample sizes are similar or because the groups were measured in the same experiment. Pairing must come from the experimental design.
+:::
+
+# Welch's t-test: R's default
+
+Run the default t-test in R.
+
+```{r welch-test}
+t_welch <- t.test(Alternation ~ Genotype, data = alt_test)
+
+t_welch
+```
+
+By default, R runs **Welch's two-sample t-test** for two independent groups.
+
+## Why does R use Welch's t-test by default?
+
+There are two common versions of the independent two-sample t-test:
+
+| Test | Assumes equal variances? | R code |
+|----------------------|----------------------------:|----------------------|
+| Welch's t-test | No | `t.test(y ~ group, data = df)` |
+| Student's t-test / pooled t-test | Yes | `t.test(y ~ group, data = df, var.equal = TRUE)` |
+
+Welch's t-test is usually a safer default because it does **not** require the two groups to have the same variance. It allows each group to have its own standard deviation.
+
+This matters because biological data often have unequal variation between groups.
+
+## What changes in Welch's t-test?
+
+Welch's t-test adjusts the calculation of the standard error and the degrees of freedom to account for unequal variances.
+
+The degrees of freedom are often not a whole number in Welch's test. That is normal.
+
+```{r tidy-welch}
+tidy(t_welch)
+```
+
+The columns from `broom::tidy()` include:
+
+| Column                  | Meaning                    |
+|-------------------------|----------------------------|
+| `estimate1`             | Mean of the first group    |
+| `estimate2`             | Mean of the second group   |
+| `statistic`             | t statistic                |
+| `p.value`               | p-value                    |
+| `parameter`             | degrees of freedom         |
+| `conf.low`, `conf.high` | confidence interval        |
+| `method`                | version of the t-test used |
+
+::: callout-note
+## Instructor note
+
+In R, the ordering of `estimate1` and `estimate2` follows the factor level order. Students should check which group is which before interpreting the sign of the difference.
+:::
+
+# Student's t-test: equal variances assumed
+
+For comparison, run the version of the t-test that assumes equal variances.
+
+```{r student-test}
+t_student <- t.test(alternation ~ genotype, data = farkas_alt, var.equal = TRUE)
+
+t_student
+```
+
+Compare the two tests:
+
+```{r compare-tests}
+bind_rows(
+  tidy(t_welch) %>% mutate(test = "Welch t-test"),
+  tidy(t_student) %>% mutate(test = "Student t-test")
+) %>%
+  select(test, estimate1, estimate2, statistic, parameter, p.value, conf.low, conf.high)
+```
+
+## Teaching interpretation
+
+The two tests often give similar answers when:
+
+-   group sample sizes are similar;
+-   group variances are similar;
+-   there are no extreme outliers.
+
+They can give noticeably different answers when:
+
+-   group variances are very different;
+-   group sample sizes are unequal;
+-   the smaller group has the larger variance.
+
+::: callout-tip
+## Practical recommendation
+
+For most introductory biological data analyses, Welch's t-test is a good default for independent two-group comparisons unless there is a strong reason to assume equal variances.
+:::
+
+# Assumptions of the independent t-test
+
+A t-test is not just a button to press. It comes with assumptions.
+
+## Assumption 1: independent observations
+
+The observations should be independent within and between groups.
+
+For this dataset, ask:
+
+-   Is each row a different animal?
+-   Were the animals measured independently?
+-   Are there repeated measurements from the same animal?
+-   Are there cage, litter, batch, or series effects that might create dependence?
+
+The column `series` may represent experimental series or batch. That does not automatically invalidate a t-test, but it is something to be aware of.
+
+```{r series-check}
+farkas_alt %>%
+  count(series, genotype)
+```
+
+::: callout-warning
+## Important limitation
+
+A simple t-test does not account for batch, cage, litter, or repeated-measures structure. If those are important features of the experiment, a linear model or mixed model may be more appropriate.
+:::
+
+## Assumption 2: continuous outcome
+
+The outcome should be numeric and approximately continuous.
+
+Here, `alternation` is a numeric score, so a t-test is reasonable from this perspective.
+
+```{r outcome-check}
+farkas_alt %>%
+  summarise(
+    min = min(alternation),
+    max = max(alternation),
+    unique_values = n_distinct(alternation)
+  )
+```
+
+## Assumption 3: approximately normal distributions within groups
+
+The t-test assumes that the sampling distribution of the mean is approximately normal. In practice, we often check whether the outcome is extremely non-normal within each group, especially when sample sizes are small.
+
+### Histograms by group
+
+```{r histograms}
+ggplot(farkas_alt, aes(x = alternation)) +
+  geom_histogram(bins = 8, boundary = 0) +
+  facet_wrap(~ genotype) +
+  labs(
+    x = "Alternation score",
+    y = "Count",
+    title = "Distribution of alternation scores by genotype"
+  ) +
+  theme_classic()
+```
+
+### Q-Q plots by group
+
+A Q-Q plot compares the observed values to what we would expect under a normal distribution.
+
+```{r qq-plots}
+ggplot(farkas_alt, aes(sample = alternation)) +
+  stat_qq() +
+  stat_qq_line() +
+  facet_wrap(~ genotype) +
+  labs(
+    title = "Q-Q plots of alternation scores by genotype"
+  ) +
+  theme_classic()
+```
+
+## How to read a Q-Q plot
+
+-   Points close to the line suggest approximate normality.
+-   Strong curves suggest skew.
+-   Points far from the line at the ends suggest possible outliers or heavy tails.
+-   With small sample sizes, Q-Q plots can look irregular just by chance.
+
+## Optional: Shapiro-Wilk normality tests
+
+You may see people run a Shapiro-Wilk test for normality.
+
+```{r shapiro-tests}
+farkas_alt %>%
+  group_by(genotype) %>%
+  summarise(
+    shapiro_p = shapiro.test(alternation)$p.value,
+    .groups = "drop"
+  )
+```
+
+However, normality tests should be interpreted cautiously.
+
+::: callout-warning
+## Normality tests are not automatic decision-makers
+
+A Shapiro-Wilk test can have low power with small sample sizes, meaning it may fail to detect non-normality. With very large sample sizes, it can detect tiny deviations that do not matter much. Always combine tests with plots and knowledge of the experiment.
+:::
+
+## Assumption 4: equal variances?
+
+This assumption depends on which t-test you use.
+
+-   Welch's t-test does **not** require equal variances.
+-   Student's t-test does assume equal variances.
+
+We can still inspect the group standard deviations.
+
+```{r variance-summary}
+farkas_alt %>%
+  group_by(genotype) %>%
+  summarise(
+    n = n(),
+    variance = var(alternation),
+    sd = sd(alternation),
+    .groups = "drop"
+  )
+```
+
+A simple visual check can also help.
+
+```{r variance-plot}
+ggplot(farkas_alt, aes(x = genotype, y = alternation)) +
+  geom_boxplot(width = 0.5) +
+  labs(
+    x = "Genotype",
+    y = "Alternation score",
+    title = "Checking spread across groups"
+  ) +
+  theme_classic()
+```
+
+## Optional: F-test for equal variances
+
+R has a built-in `var.test()` function for comparing variances.
+
+```{r variance-test}
+var.test(alternation ~ genotype, data = farkas_alt)
+```
+
+But this test is sensitive to non-normality, so it should not be used mechanically. For a basic workflow, it is often better to use Welch's t-test by default rather than trying to prove that variances are equal.
+
+::: callout-tip
+## Practical message for students
+
+Do not spend too much time trying to justify the equal-variance t-test. Welch's t-test is usually acceptable and often preferred.
+:::
+
+# Effect size: how large is the difference?
+
+A p-value tells us about evidence against the null hypothesis, but it does not tell us whether the difference is large or biologically meaningful.
+
+Calculate the observed difference in group means.
+
+```{r mean-difference}
+group_means <- farkas_alt %>%
+  group_by(genotype) %>%
+  summarise(
+    mean_alternation = mean(alternation),
+    .groups = "drop"
+  )
+
+group_means
+```
+
+One simple effect-size measure is the difference in means.
+
+```{r difference-in-means}
+control_mean <- group_means %>%
+  filter(genotype == "Control") %>%
+  pull(mean_alternation)
+
+ad_mean <- group_means %>%
+  filter(genotype == "Ad") %>%
+  pull(mean_alternation)
+
+mean_difference <- control_mean - ad_mean
+mean_difference
+```
+
+Interpretation:
+
+> On average, Control animals had an alternation score that was `r round(mean_difference, 2)` percentage points different from AD animals.
+
+::: callout-note
+## Instructor note
+
+Depending on the research context, a difference of a few percentage points may or may not be meaningful. Encourage students to interpret effect sizes biologically, not only statistically.
+:::
+
+# Confidence intervals
+
+The t-test output includes a confidence interval for the difference between group means.
+
+```{r confidence-interval}
+tidy(t_welch) %>%
+  select(estimate1, estimate2, estimate, conf.low, conf.high, p.value)
+```
+
+A confidence interval gives a range of plausible values for the group mean difference.
+
+When interpreting the confidence interval, ask:
+
+-   Does the interval include 0?
+-   Is the interval narrow or wide?
+-   Are all plausible values biologically small?
+-   Are some plausible values biologically meaningful?
+
+::: callout-tip
+## Reporting tip
+
+Try not to report only “significant” or “not significant.” Include the estimated difference and confidence interval when possible.
+:::
+
+# What if assumptions are questionable?
+
+If the data are strongly skewed, contain severe outliers, or are measured on an ordinal scale, a nonparametric alternative may be useful.
+
+For two independent groups, the common alternative is the **Wilcoxon rank-sum test**, also called the **Mann-Whitney U test**.
+
+```{r wilcoxon-test}
+wilcox.test(alternation ~ genotype, data = farkas_alt)
+```
+
+## Important interpretation note
+
+The Wilcoxon rank-sum test does not simply test whether the two means are equal. It compares the distributions/ranks of the two groups. It is often described as testing whether values in one group tend to be higher or lower than values in the other group.
+
+::: callout-warning
+## Common mistake
+
+Do not describe a Wilcoxon test as “a t-test without assumptions.” It has its own assumptions and answers a slightly different question.
+:::
+
+# Optional extension: compare genotypes within age groups
+
+The main example compares all Control and AD animals. But the dataset also contains age groups. We might ask:
+
+> Do Control and AD animals differ within each age group?
+
+```{r plot-by-age}
+ggplot(farkas_alt, aes(x = genotype, y = alternation)) +
+  geom_boxplot(width = 0.5, outlier.shape = NA) +
+  geom_jitter(width = 0.08, height = 0, alpha = 0.8, size = 2) +
+  facet_wrap(~ age) +
+  labs(
+    x = "Genotype",
+    y = "Alternation score",
+    title = "Alternation score by genotype and age"
+  ) +
+  theme_classic()
+```
+
+Run separate t-tests within each age group.
+
+```{r ttests-by-age}
+farkas_alt %>%
+  group_by(age) %>%
+  group_modify(~ tidy(t.test(alternation ~ genotype, data = .x))) %>%
+  ungroup() %>%
+  select(age, estimate1, estimate2, statistic, parameter, p.value, conf.low, conf.high)
+```
+
+## Multiple testing caution
+
+If we run separate t-tests for many subgroups, the chance of false positives increases. This is why one-way or two-way ANOVA may be more appropriate for multi-factor questions.
+
+For example, instead of running separate t-tests by age, we may want to test:
+
+```{r two-way-preview}
+mod_age <- lm(alternation ~ genotype * age, data = farkas_alt)
+anova(mod_age)
+```
+
+This asks whether alternation depends on:
+
+-   genotype;
+-   age;
+-   the genotype-by-age interaction.
+
+We will cover this more fully in the ANOVA section.
+
+# Optional extension: compare locomotion between genotypes
+
+The same two-group workflow can be applied to a different outcome.
+
+```{r locomotion-plot}
+ggplot(farkas_alt, aes(x = genotype, y = locomotion)) +
+  geom_boxplot(width = 0.5, outlier.shape = NA) +
+  geom_jitter(width = 0.08, height = 0, alpha = 0.8, size = 2) +
+  labs(
+    x = "Genotype",
+    y = "Locomotion",
+    title = "Locomotion by genotype"
+  ) +
+  theme_classic()
+```
+
+```{r locomotion-test}
+t.test(locomotion ~ genotype, data = farkas_alt)
+```
+
+::: callout-note
+## Discussion prompt
+
+If locomotion differs between genotypes, how might that affect our interpretation of alternation? Could locomotion be a confounding variable?
+:::
+
+# Reporting the result
+
+A minimal report should include:
+
+-   the test used;
+-   the groups compared;
+-   the outcome variable;
+-   the estimated group means or difference;
+-   the confidence interval;
+-   the p-value;
+-   a short biological interpretation.
+
+## Example reporting template
+
+> Alternation scores were compared between Control and AD animals using Welch's two-sample t-test. Control animals had a mean alternation score of XX, while AD animals had a mean alternation score of YY. The estimated difference between group means was XX percentage points, with a 95% confidence interval from XX to YY. The p-value was XX. This suggests \[brief interpretation in context\].
+
+## Generate numbers for reporting
+
+```{r reporting-values}
+report_values <- tidy(t_welch) %>%
+  mutate(
+    estimate1 = round(estimate1, 2),
+    estimate2 = round(estimate2, 2),
+    estimate = round(estimate, 2),
+    conf.low = round(conf.low, 2),
+    conf.high = round(conf.high, 2),
+    p.value = signif(p.value, 3),
+    statistic = round(statistic, 2),
+    parameter = round(parameter, 2)
+  )
+
+report_values
+```
+
+# Common mistakes to avoid
+
+## Mistake 1: Running a test before plotting the data
+
+A p-value is not a substitute for looking at the data.
+
+## Mistake 2: Using a paired t-test without paired data
+
+A paired test is only appropriate when measurements are matched by design.
+
+## Mistake 3: Treating “not significant” as “no difference”
+
+A non-significant result may mean:
+
+-   there is no meaningful difference;
+-   the sample size is too small;
+-   the data are too variable;
+-   the model does not match the design.
+
+## Mistake 4: Ignoring unequal variances
+
+Welch's t-test helps with unequal variances and is a good default.
+
+## Mistake 5: Ignoring effect size
+
+A tiny p-value does not necessarily mean a biologically important effect. A large p-value does not prove the effect is zero.
+
+# Student exercise
+
+Use the Farkas dataset to answer the following questions.
+
+## Exercise 1: Alternation by genotype
+
+1.  Make a boxplot with jittered points.
+2.  Calculate group means, standard deviations, and standard errors.
+3.  Run Welch's t-test.
+4.  Write a 2–3 sentence interpretation.
+
+## Exercise 2: Check assumptions
+
+1.  Make Q-Q plots by genotype.
+2.  Compare group standard deviations.
+3.  Decide whether Welch's t-test seems reasonable.
+4.  Explain your reasoning in plain language.
+
+## Exercise 3: Locomotion by genotype
+
+1.  Repeat the same analysis using `locomotion` as the outcome.
+2.  Compare your results with the alternation analysis.
+3.  Discuss whether locomotion might affect interpretation of the alternation results.
+
+## Exercise 4: Age-specific comparisons
+
+1.  Plot alternation by genotype, faceted by age.
+2.  Run separate t-tests within each age group.
+3.  Explain why multiple testing is a concern.
+4.  Explain why a two-way ANOVA may be a better next step.
+
+# Suggested answers: conceptual, not numerical
+
+Students' exact numerical answers may vary slightly depending on data cleaning and missing-value handling. Conceptually, strong answers should include:
+
+-   The outcome is continuous and the predictor has two groups.
+-   The observations appear to be independent animals.
+-   Welch's t-test is appropriate as a default because equal variances are not required.
+-   The plot and confidence interval should be interpreted alongside the p-value.
+-   Separate subgroup t-tests introduce a multiple-testing issue.
+-   If age is important, a model including genotype, age, and their interaction is more appropriate than many separate t-tests.
+
+# Instructor wrap-up
+
+The main take-home message is:
+
+> A t-test is appropriate when the research question is about comparing a continuous outcome between two groups, but students should still check the data structure, plot the data, understand the assumptions, and report the effect size rather than relying only on a p-value.
+
+For the Farkas dataset, the clean introductory workflow is:
+
+```{r final-workflow, eval=FALSE}
+# 1. Read and clean data
+farkas <- read_excel("Data_Farkas.xlsx", skip = 2) %>%
+  rename(
+    animal_id = `Animal ID`,
+    genotype = Genotype,
+    series = Seria,
+    sex = Sex,
+    age = Age,
+    locomotion = Locomotion,
+    alternation = Alternation
+  ) %>%
+  mutate(
+    genotype = str_to_title(genotype),
+    genotype = factor(genotype),
+    age = factor(age),
+    sex = factor(sex),
+    series = factor(series)
+  ) %>%
+  filter(!is.na(alternation))
+
+# 2. Plot data
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.08)
+
+# 3. Summarise data
+farkas %>%
+  group_by(genotype) %>%
+  summarise(
+    n = n(),
+    mean = mean(alternation),
+    sd = sd(alternation),
+    se = sd / sqrt(n),
+    .groups = "drop"
+  )
+
+# 4. Run Welch's t-test
+t.test(alternation ~ genotype, data = farkas)
+```
+
+# Where this fits in the full workshop
+
+This section prepares students for later topics:
+
+| Later topic | Link to this section |
+|------------------------------------|------------------------------------|
+| One-way ANOVA | Extends the two-group comparison to three or more groups |
+| Two-way ANOVA | Adds a second grouping variable, such as age or treatment |
+| Nonparametric tests | Provides alternatives when assumptions are questionable |
+| Multiple comparisons | Addresses the problem of running many t-tests |
+| Linear regression | Reframes group comparisons as models |

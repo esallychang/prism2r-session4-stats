@@ -1,0 +1,38 @@
+---
+title: "session4_key"
+format: html
+editor: visual
+---
+
+## Quarto
+
+Quarto enables you to weave together content and executable code into a finished document. To learn more about Quarto see <https://quarto.org>.
+
+```{r}
+alt_test <- alt_test %>%
+  rename(
+    Animal_ID = `Animal ID`
+  ) %>%
+  mutate(
+    Genotype = str_to_title(Genotype),
+    Genotype = factor(Genotype),
+    Sex = factor(Sex),
+    Age = factor(Age),
+    Seria = factor(Seria)
+  )
+```
+
+```{r}
+# Fill in the rest of the command here
+
+alt_test_summary <- alt_test %>%
+  group_by(Genotype, Age) %>%
+  summarise(
+    mean_alternation = mean(Alternation, na.rm = TRUE),
+    sd_alternation = sd(Alternation, na.rm = TRUE),
+    n = sum(!is.na(Alternation)),
+    se_alternation = sd_alternation / sqrt(n),
+    .groups = "drop"
+  )
+
+```

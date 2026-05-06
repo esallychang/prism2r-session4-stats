@@ -1,0 +1,855 @@
+---
+title: "Normality Checks and Nonparametric Alternatives in R"
+subtitle: "Part 5 of the Basic Hypothesis Testing Workshop"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+In this section of the workshop, we will use the student-supplied CFU dataset to think about a common question in biological data analysis:
+
+> What should we do when our data do not look normally distributed?
+
+This is where researchers often jump quickly to a "normality test" and then decide whether to use a t-test, ANOVA, or a nonparametric alternative. However, the decision is usually more nuanced than that.
+
+By the end of this lesson, students should be able to:
+
+-   inspect the shape of their data before running a hypothesis test;
+-   understand what normality means in the context of t-tests and ANOVA;
+-   use histograms, density plots, boxplots, and Q-Q plots to assess distributional assumptions;
+-   run a Shapiro-Wilk normality test and interpret it cautiously;
+-   understand why count data are often skewed;
+-   compare raw CFU counts and log-transformed CFU counts;
+-   run Wilcoxon rank-sum tests for two independent groups;
+-   run Kruskal-Wallis tests for three or more independent groups;
+-   apply pairwise nonparametric comparisons with multiple-testing correction;
+-   explain when nonparametric tests are useful, and what they do and do not test.
+
+# Dataset for this section
+
+The main dataset for this lesson is:
+
+```{r}
+cfu_file <- "CFU_SA_Simoes.xls"
+```
+
+This dataset contains bacterial count data. The key columns are expected to include:
+
+| Column        | Meaning                           |
+|---------------|-----------------------------------|
+| `Repeat`      | Experimental repeat or replicate  |
+| `Genotype`    | Experimental group/genotype       |
+| `Hours`       | Time point                        |
+| `BactN`       | Bacterial number / CFU count      |
+| `BactN_log10` | Log10-transformed bacterial count |
+
+This is a useful dataset for this section because CFU data are often:
+
+-   strictly positive;
+-   right-skewed;
+-   measured over several orders of magnitude;
+-   easier to visualise and analyse after log transformation.
+
+# Setup
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+```
+
+We will also use a few optional packages later in the lesson. Install them if needed:
+
+```{r, eval=FALSE}
+install.packages("rstatix")
+install.packages("car")
+```
+
+Then load them:
+
+```{r}
+library(rstatix)
+library(car)
+```
+
+# Reading in the CFU data
+
+First, check the sheet names.
+
+```{r}
+excel_sheets(cfu_file)
+```
+
+For this workshop, we will read the first sheet.
+
+```{r}
+cfu_raw <- read_excel(cfu_file, sheet = 1)
+
+glimpse(cfu_raw)
+```
+
+Clean the column names so they are easier to use in R.
+
+```{r}
+cfu <- cfu_raw %>%
+  clean_names()
+
+glimpse(cfu)
+```
+
+Depending on how the file imports, your column names may be slightly different. For this lesson, we expect the main columns to be named something like:
+
+```{r, eval=FALSE}
+repeat
+genotype
+hours
+bact_n
+bact_n_log10
+```
+
+If needed, rename columns manually.
+
+```{r, eval=FALSE}
+cfu <- cfu %>%
+  rename(
+    repeat = Repeat,
+    genotype = Genotype,
+    hours = Hours,
+    bact_n = BactN,
+    bact_n_log10 = BactN_log10
+  )
+```
+
+After cleaning, make sure that grouping variables are stored as categorical variables.
+
+```{r}
+cfu <- cfu %>%
+  mutate(
+    repeat = factor(repeat),
+    genotype = factor(genotype),
+    hours = factor(hours)
+  )
+
+glimpse(cfu)
+```
+
+# First look at the data
+
+Before doing any hypothesis test, look at the data.
+
+```{r}
+cfu %>%
+  count(genotype, hours)
+```
+
+This tells us how many observations we have for each genotype and time point.
+
+```{r}
+cfu %>%
+  group_by(genotype, hours) %>%
+  summarise(
+    n = n(),
+    mean_raw = mean(bact_n, na.rm = TRUE),
+    median_raw = median(bact_n, na.rm = TRUE),
+    sd_raw = sd(bact_n, na.rm = TRUE),
+    mean_log10 = mean(bact_n_log10, na.rm = TRUE),
+    median_log10 = median(bact_n_log10, na.rm = TRUE),
+    sd_log10 = sd(bact_n_log10, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
+
+## Discussion prompt
+
+Look at the mean and median for the raw CFU counts.
+
+-   Are they similar?
+-   Are they very different?
+-   What might that suggest about the shape of the data?
+
+If the mean is much larger than the median, that can be a sign of right-skewed data.
+
+# Plotting raw CFU counts
+
+```{r}
+ggplot(cfu, aes(x = bact_n)) +
+  geom_histogram(bins = 20) +
+  labs(
+    title = "Distribution of raw bacterial counts",
+    x = "Raw bacterial count",
+    y = "Number of observations"
+  )
+```
+
+This plot may be hard to interpret if some values are much larger than others.
+
+Now plot raw bacterial counts by genotype and time point.
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "Raw bacterial counts by genotype and time",
+    x = "Genotype",
+    y = "Raw bacterial count"
+  )
+```
+
+## Teaching note
+
+Raw count data often have a strong right skew. This is especially common for microbial counts, sequencing counts, fluorescence intensities, and other biological measurements that cannot go below zero but can have very large values.
+
+# Plotting log10-transformed CFU counts
+
+The dataset already includes a log10-transformed count column.
+
+```{r}
+ggplot(cfu, aes(x = bact_n_log10)) +
+  geom_histogram(bins = 20) +
+  labs(
+    title = "Distribution of log10 bacterial counts",
+    x = "log10 bacterial count",
+    y = "Number of observations"
+  )
+```
+
+Now plot the log10-transformed counts by genotype and time point.
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "log10 bacterial counts by genotype and time",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  )
+```
+
+## Discussion prompt
+
+Compare the raw-scale and log10-scale plots.
+
+-   Which is easier to read?
+-   Which shows the differences between groups more clearly?
+-   Does the log10 transformation reduce skew?
+-   Are there still possible outliers or unusual points?
+
+# What does "normality" mean?
+
+A common misconception is that we need the entire dataset to be normally distributed before using a t-test or ANOVA.
+
+For many common tests, the more relevant assumption is that the **residuals** are approximately normally distributed, or that the values are approximately normally distributed **within each group**, depending on the model.
+
+For a two-sample t-test, we usually think about whether the response variable is reasonably close to normal within each group.
+
+For ANOVA, we usually think about whether the model residuals are reasonably close to normal.
+
+## Key point
+
+Normality is not usually assessed on all observations pooled together, especially if the dataset contains different groups or time points. If we pool everything together, group differences themselves can make the overall distribution look non-normal.
+
+# Q-Q plots
+
+Histograms are useful, but Q-Q plots are often better for assessing whether data are approximately normal.
+
+A Q-Q plot compares the observed values to what we would expect from a normal distribution.
+
+If the points fall roughly along the line, the data are approximately normal. Strong curves or extreme deviations suggest non-normality.
+
+## Q-Q plot for raw CFU counts
+
+```{r}
+ggplot(cfu, aes(sample = bact_n)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    title = "Q-Q plot of raw bacterial counts",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  )
+```
+
+## Q-Q plot for log10 CFU counts
+
+```{r}
+ggplot(cfu, aes(sample = bact_n_log10)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    title = "Q-Q plot of log10 bacterial counts",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  )
+```
+
+## Q-Q plots by group
+
+Because normality should often be assessed within groups, we can facet the Q-Q plot.
+
+```{r}
+ggplot(cfu, aes(sample = bact_n_log10)) +
+  stat_qq() +
+  stat_qq_line() +
+  facet_grid(hours ~ genotype) +
+  labs(
+    title = "Q-Q plots of log10 bacterial counts by genotype and time",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  )
+```
+
+## Instructor note
+
+With small sample sizes, Q-Q plots can be hard to interpret. A few points can look irregular even if there is no major problem. With very large sample sizes, tiny deviations from normality can look statistically significant.
+
+The goal is not to find perfect normality. The goal is to decide whether the test is reasonably appropriate for the question and dataset.
+
+# Shapiro-Wilk normality test
+
+The Shapiro-Wilk test is a formal test of normality.
+
+The null hypothesis is:
+
+> The data are consistent with a normal distribution.
+
+So if the p-value is small, that suggests evidence against normality.
+
+## Shapiro-Wilk test on raw counts
+
+```{r}
+shapiro.test(cfu$bact_n)
+```
+
+## Shapiro-Wilk test on log10 counts
+
+```{r}
+shapiro.test(cfu$bact_n_log10)
+```
+
+## Shapiro-Wilk tests by group
+
+It is usually more meaningful to check normality within each group or on model residuals.
+
+```{r}
+cfu %>%
+  group_by(genotype, hours) %>%
+  summarise(
+    n = n(),
+    shapiro_p = shapiro.test(bact_n_log10)$p.value,
+    .groups = "drop"
+  )
+```
+
+## Important caution
+
+Do not use Shapiro-Wilk as an automatic decision rule.
+
+For example, avoid this kind of thinking:
+
+> "If Shapiro-Wilk p \< 0.05, I must use a nonparametric test. If p \> 0.05, I must use a t-test or ANOVA."
+
+That is too simplistic.
+
+Instead, combine:
+
+-   the experimental design;
+-   plots;
+-   sample size;
+-   presence of outliers;
+-   whether the test is robust to assumption violations;
+-   whether transformation makes sense biologically;
+-   whether the nonparametric test answers the same question.
+
+# Normality of model residuals
+
+For ANOVA-style models, we often check residuals rather than the raw data.
+
+For example, suppose we want to model log10 bacterial count using genotype and time.
+
+```{r}
+mod_cfu <- lm(bact_n_log10 ~ genotype * hours, data = cfu)
+```
+
+Look at the residuals.
+
+```{r}
+residuals_cfu <- residuals(mod_cfu)
+
+hist(residuals_cfu, main = "Histogram of model residuals", xlab = "Residuals")
+```
+
+Q-Q plot of residuals:
+
+```{r}
+qqnorm(residuals_cfu)
+qqline(residuals_cfu)
+```
+
+Shapiro-Wilk test on residuals:
+
+```{r}
+shapiro.test(residuals_cfu)
+```
+
+## Discussion prompt
+
+Compare the normality of:
+
+-   raw bacterial counts;
+-   log10 bacterial counts;
+-   residuals from the model using log10 bacterial counts.
+
+Which one is most relevant if we are considering an ANOVA-style model?
+
+# Equal variance assumption
+
+Normality is not the only assumption. Many parametric tests also assume that group variances are similar.
+
+For example, Student's t-test assumes equal variances. Welch's t-test does not.
+
+For ANOVA, standard one-way ANOVA assumes approximately equal variances across groups.
+
+## Visual check
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "Checking spread of log10 bacterial counts across groups",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  )
+```
+
+## Levene's test
+
+Levene's test can be used to test whether variances are similar across groups.
+
+```{r}
+leveneTest(bact_n_log10 ~ genotype * hours, data = cfu)
+```
+
+## Fligner-Killeen test
+
+The Fligner-Killeen test is a nonparametric test for homogeneity of variances.
+
+```{r}
+fligner.test(bact_n_log10 ~ interaction(genotype, hours), data = cfu)
+```
+
+## Teaching note
+
+As with normality tests, variance tests should not be used mechanically. They are part of the evidence we consider when choosing an analysis.
+
+# When might we use a nonparametric test?
+
+Nonparametric tests can be useful when:
+
+-   the data are strongly skewed;
+-   there are substantial outliers;
+-   the sample size is small;
+-   the response is ordinal;
+-   a transformation does not improve the situation;
+-   we are more comfortable comparing ranks than means.
+
+However, nonparametric tests are not magic. They also have assumptions.
+
+For example, the Wilcoxon rank-sum test and Kruskal-Wallis test assume independent observations. They are not appropriate for paired/repeated measurements unless using the paired versions or more specialised methods.
+
+# Wilcoxon rank-sum test: two independent groups
+
+The Wilcoxon rank-sum test is a nonparametric alternative to the independent two-sample t-test.
+
+It is also called the Mann-Whitney U test.
+
+It compares the ranks of values between two independent groups.
+
+## Example question
+
+> At a specific time point, do bacterial counts differ between two genotypes?
+
+First, choose one time point.
+
+```{r}
+cfu_one_time <- cfu %>%
+  filter(hours == levels(hours)[1])
+
+cfu_one_time %>%
+  count(genotype)
+```
+
+Check how many genotype groups are present.
+
+```{r}
+levels(cfu_one_time$genotype)
+```
+
+If there are exactly two genotype groups at this time point, we can run:
+
+```{r}
+wilcox.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Compare with Welch's t-test
+
+```{r}
+t.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Discussion prompt
+
+Compare the Wilcoxon result and the t-test result.
+
+-   Do they lead to the same broad conclusion?
+-   Is one p-value much smaller or larger?
+-   Does the plot support the result?
+-   Which test would you feel more comfortable reporting, and why?
+
+# Kruskal-Wallis test: three or more independent groups
+
+The Kruskal-Wallis test is a nonparametric alternative to one-way ANOVA.
+
+It is useful when we want to compare a continuous or ordinal response across three or more independent groups.
+
+## Example question
+
+> At a specific time point, does bacterial count differ among genotypes?
+
+```{r}
+kruskal.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Important interpretation
+
+The Kruskal-Wallis test tells us whether there is evidence that at least one group differs from the others.
+
+It does not tell us which groups differ.
+
+This is similar to one-way ANOVA: the overall test is followed by post-hoc tests if needed.
+
+# Pairwise Wilcoxon tests after Kruskal-Wallis
+
+If the Kruskal-Wallis test suggests a difference among groups, we may want to perform pairwise comparisons.
+
+```{r}
+pairwise.wilcox.test(
+  x = cfu_one_time$bact_n_log10,
+  g = cfu_one_time$genotype,
+  p.adjust.method = "BH"
+)
+```
+
+Here, `p.adjust.method = "BH"` applies the Benjamini-Hochberg correction to control the false discovery rate.
+
+Other possible methods include:
+
+```{r, eval=FALSE}
+p.adjust.method = "bonferroni"
+p.adjust.method = "holm"
+p.adjust.method = "BH"
+```
+
+## Teaching note
+
+If students have already learned multiple t-tests, connect this section back to multiple comparisons.
+
+Running multiple pairwise tests increases the chance of false positives, so we need adjusted p-values.
+
+# Comparing raw counts versus log10 counts
+
+One useful activity is to compare test results using the raw counts and log10 counts.
+
+## Wilcoxon on raw counts
+
+```{r}
+wilcox.test(bact_n ~ genotype, data = cfu_one_time)
+```
+
+## Wilcoxon on log10 counts
+
+```{r}
+wilcox.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Welch t-test on raw counts
+
+```{r}
+t.test(bact_n ~ genotype, data = cfu_one_time)
+```
+
+## Welch t-test on log10 counts
+
+```{r}
+t.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Discussion prompt
+
+Ask students:
+
+-   Which results are most similar?
+-   Which results are most different?
+-   Does the choice of scale matter?
+-   Which scale makes more biological sense for CFU data?
+-   Which scale makes the model assumptions more reasonable?
+
+# Repeating tests across time points
+
+Students may want to compare genotypes at each time point.
+
+We can do that with grouped analyses.
+
+```{r}
+cfu %>%
+  group_by(hours) %>%
+  wilcox_test(bact_n_log10 ~ genotype)
+```
+
+This uses `rstatix::wilcox_test()`.
+
+If there are more than two genotype groups, use Kruskal-Wallis by time point:
+
+```{r}
+cfu %>%
+  group_by(hours) %>%
+  kruskal_test(bact_n_log10 ~ genotype)
+```
+
+## Multiple-testing correction across time points
+
+If we run one test per time point, we are running multiple tests.
+
+We should adjust the p-values.
+
+```{r}
+cfu %>%
+  group_by(hours) %>%
+  kruskal_test(bact_n_log10 ~ genotype) %>%
+  adjust_pvalue(method = "BH")
+```
+
+## Teaching note
+
+This is a very useful place to explain that multiple testing is not only an issue when comparing many genes. It also appears in small experiments when we test many time points, many outcomes, or many pairwise group comparisons.
+
+# Nonparametric tests and repeated measurements
+
+The CFU dataset includes a `repeat` column. This may represent experimental repeats.
+
+Before running any test, we should ask:
+
+> Are these observations independent?
+
+If the same experimental repeat contributes multiple time points, then observations across time may not be fully independent.
+
+Simple Wilcoxon and Kruskal-Wallis tests assume independent observations.
+
+## Practical teaching approach
+
+For this introductory workshop, we can use the CFU dataset to learn the mechanics of nonparametric tests.
+
+But we should be clear:
+
+> If the goal is to model all time points and account for experimental repeat, a more advanced approach such as a mixed-effects model may be more appropriate.
+
+For this workshop, we will not go into mixed models in detail, but students should know that they exist.
+
+# Parametric alternative: ANOVA on log-transformed data
+
+Sometimes a transformation makes a parametric analysis more reasonable.
+
+For example:
+
+```{r}
+mod_log <- aov(bact_n_log10 ~ genotype * hours, data = cfu)
+summary(mod_log)
+```
+
+This asks:
+
+-   Is there a main effect of genotype?
+-   Is there a main effect of time?
+-   Is there a genotype-by-time interaction?
+
+Plot the interaction:
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10, colour = genotype, group = genotype)) +
+  stat_summary(fun = mean, geom = "point", position = position_dodge(width = 0.2)) +
+  stat_summary(fun = mean, geom = "line", position = position_dodge(width = 0.2)) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.15, position = position_dodge(width = 0.2)) +
+  labs(
+    title = "Mean log10 bacterial count over time by genotype",
+    x = "Hours",
+    y = "Mean log10 bacterial count"
+  )
+```
+
+## Teaching note
+
+This is not necessarily the final "best" analysis for the experiment. It is a useful introductory model that helps students understand the connection between:
+
+-   transformations;
+-   assumptions;
+-   ANOVA;
+-   interactions.
+
+# Choosing between approaches
+
+A useful decision process:
+
+| Situation | Possible approach |
+|----|----|
+| Two independent groups, approximately normal data | Welch t-test |
+| Two independent groups, strong skew/outliers | Wilcoxon rank-sum test |
+| Two paired groups | Paired t-test or Wilcoxon signed-rank test |
+| Three or more independent groups, approximately normal residuals | One-way ANOVA |
+| Three or more independent groups, strong skew/outliers | Kruskal-Wallis test |
+| Multiple groups over time | Two-way ANOVA, transformation, or more advanced model |
+| Repeated measures from same subjects/samples | Paired tests or mixed-effects models |
+| Count data over several orders of magnitude | Consider log transformation |
+
+# How to report the results
+
+## Example: Wilcoxon rank-sum test
+
+> We compared log10-transformed bacterial counts between genotypes at the selected time point using a Wilcoxon rank-sum test. This test was chosen because the data were not clearly normally distributed and the sample size was limited. The test indicated \[evidence/no evidence\] of a difference between genotypes, W = \[statistic\], p = \[p-value\].
+
+## Example: Kruskal-Wallis test
+
+> We compared log10-transformed bacterial counts among genotypes using a Kruskal-Wallis test. This nonparametric test was used because the data showed skew and unequal spread across groups. The test indicated \[evidence/no evidence\] that bacterial counts differed among groups, χ² = \[statistic\], df = \[df\], p = \[p-value\].
+
+## Example: log-transformed ANOVA
+
+> Because raw CFU counts were strongly right-skewed, we analysed log10-transformed bacterial counts. A two-way ANOVA was used to test the effects of genotype, time, and their interaction on bacterial load. The model indicated \[summarise main effects/interactions\].
+
+# Student activity
+
+Use the CFU dataset to answer the following questions.
+
+## Activity 1: Raw versus log-transformed data
+
+1.  Plot the distribution of `bact_n`.
+2.  Plot the distribution of `bact_n_log10`.
+3.  Which looks more symmetric?
+4.  Which would you prefer to use for a parametric model?
+
+## Activity 2: Normality checks
+
+For one time point:
+
+1.  Create a Q-Q plot of `bact_n_log10` by genotype.
+2.  Run Shapiro-Wilk tests by genotype.
+3.  Do the plots and tests agree?
+
+## Activity 3: Two-group comparison
+
+At one time point:
+
+1.  Run a Welch t-test comparing log10 bacterial counts between genotypes.
+2.  Run a Wilcoxon rank-sum test comparing the same groups.
+3.  Do the conclusions match?
+4.  Which result would you report?
+
+## Activity 4: Three-or-more group comparison
+
+If there are three or more genotype groups:
+
+1.  Run a Kruskal-Wallis test.
+2.  If appropriate, run pairwise Wilcoxon tests.
+3.  Apply multiple-testing correction.
+4.  Write a short interpretation.
+
+## Activity 5: Think about independence
+
+Look at the `repeat` column.
+
+1.  What do you think this column represents?
+2.  Are all rows independent?
+3.  Would a more advanced model be needed for a full analysis?
+
+# Instructor wrap-up
+
+Key messages to reinforce:
+
+1.  Plot the data before testing.
+2.  Normality is not just about the entire pooled dataset.
+3.  For ANOVA, residuals are often more relevant than raw values.
+4.  Shapiro-Wilk tests are useful, but they should not be used as automatic decision rules.
+5.  Transformations can be appropriate when they make biological and statistical sense.
+6.  CFU data are often easier to analyse on a log scale.
+7.  Nonparametric tests are useful, but they still have assumptions.
+8.  Wilcoxon and Kruskal-Wallis tests compare ranks, not means in the same way that t-tests and ANOVA do.
+9.  Multiple comparisons require adjusted p-values.
+10. Repeated measurements or experimental repeats may require more advanced models.
+
+# Optional extension: paired nonparametric tests
+
+The CFU dataset may not be a clean paired before/after design, but students asked about paired tests in the survey. You can briefly introduce the paired nonparametric alternative here.
+
+For paired data, such as measurements before and after treatment in the same samples:
+
+```{r, eval=FALSE}
+wilcox.test(before, after, paired = TRUE)
+```
+
+This is the nonparametric alternative to:
+
+```{r, eval=FALSE}
+t.test(before, after, paired = TRUE)
+```
+
+The key point is that the paired version should only be used when measurements are truly matched.
+
+# Optional extension: effect size for nonparametric tests
+
+P-values do not tell us how large an effect is.
+
+With `rstatix`, we can calculate an effect size for the Wilcoxon test.
+
+```{r}
+cfu_one_time %>%
+  wilcox_effsize(bact_n_log10 ~ genotype)
+```
+
+For Kruskal-Wallis:
+
+```{r}
+cfu_one_time %>%
+  kruskal_effsize(bact_n_log10 ~ genotype)
+```
+
+These effect sizes can help students move beyond "significant" versus "not significant" and think about the size of the difference.
+
+# Final decision checklist
+
+Before choosing a test, ask:
+
+1.  What is my response variable?
+2.  What are my grouping variables?
+3.  Do I have two groups or more than two groups?
+4.  Are the groups independent or paired/repeated?
+5.  Is the response strongly skewed?
+6.  Are there outliers?
+7.  Does a transformation make sense?
+8.  Are variances very different across groups?
+9.  Am I running one test or many tests?
+10. Does the test answer my actual biological question?
