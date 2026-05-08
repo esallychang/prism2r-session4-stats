@@ -1,0 +1,1182 @@
+---
+title: "Basic Hypothesis Testing in R"
+subtitle: "Using the Farkas and CFU student datasets"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Workshop overview
+
+This workshop introduces common hypothesis tests in R using two student-supplied datasets:
+
+1.  **Farkas Y-maze dataset**\
+    A relatively clean behavioural dataset with genotype, sex, age, locomotion, and alternation measurements.
+
+2.  **Simoes CFU dataset**\
+    A biological count dataset with genotype, time point, bacterial counts, and log10-transformed bacterial counts.
+
+We will use the **Farkas dataset** for cleaner introductory examples:
+
+-   descriptive statistics;
+-   standard deviation and standard error;
+-   t-tests;
+-   one-way ANOVA;
+-   two-way ANOVA;
+-   correlation;
+-   simple linear regression.
+
+We will use the **CFU dataset** for examples where the data are more biologically realistic and less "textbook":
+
+-   skewed count data;
+-   log transformation;
+-   normality checks;
+-   nonparametric tests;
+-   Kruskal-Wallis tests;
+-   thinking about independence and repeated measurements.
+
+The goal is not just to learn commands. The goal is to learn how to choose a test based on the biological question and structure of the data.
+
+# Learning objectives
+
+By the end of this workshop, you should be able to:
+
+-   identify the response variable and explanatory variable(s) in a dataset;
+-   distinguish categorical and continuous variables;
+-   calculate means, standard deviations, standard errors, and group sizes;
+-   create basic plots to inspect group differences;
+-   run and interpret an independent two-sample t-test;
+-   explain why Welch's t-test is often used as the default two-sample t-test;
+-   check t-test and ANOVA assumptions using plots and formal tests;
+-   run and interpret one-way ANOVA;
+-   run post-hoc tests after ANOVA;
+-   explain when a nonparametric test may be useful;
+-   run Wilcoxon rank-sum and Kruskal-Wallis tests;
+-   run and interpret a two-way ANOVA with an interaction term;
+-   run Pearson and Spearman correlations;
+-   run a simple linear regression;
+-   write a short results paragraph in plain language.
+
+# Files needed
+
+Place the following files in the same folder as this Quarto document:
+
+```{r, eval=FALSE}
+Data_Farkas.xlsx
+CFU_SA_Simoes.xls
+```
+
+If you are using an RStudio Project, put this `.qmd` file and both datasets in the project folder.
+
+# Setup
+
+We will use several packages.
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+library(car)
+```
+
+If any of these packages are not installed, run:
+
+```{r, eval=FALSE}
+install.packages("tidyverse")
+install.packages("readxl")
+install.packages("janitor")
+install.packages("car")
+```
+
+# Part 1: Start with the research question
+
+Before choosing a test, always start with the question.
+
+A statistical test is not chosen just because a dataset has a certain name or because a method is popular. It is chosen based on:
+
+-   the response variable;
+-   the explanatory variable(s);
+-   the number of groups;
+-   whether observations are independent or paired/repeated;
+-   whether predictors are categorical or continuous;
+-   whether assumptions seem reasonable.
+
+## Common question types
+
+| Question | Response | Explanatory variable | Possible test |
+|------------------|------------------|------------------|------------------|
+| Do two groups differ in a continuous measurement? | Continuous | One categorical variable with two groups | t-test or Wilcoxon rank-sum test |
+| Do three or more groups differ? | Continuous | One categorical variable with 3+ groups | One-way ANOVA or Kruskal-Wallis |
+| Do two factors affect a response? | Continuous | Two categorical variables | Two-way ANOVA |
+| Does one continuous variable relate to another? | Continuous | Continuous | Correlation or linear regression |
+| Does a response differ by group and time? | Continuous | Time + group | Two-way ANOVA, regression, or more advanced model |
+
+## Exercise 1: choose the test
+
+For each question below, identify:
+
+1.  the response variable;
+2.  the explanatory variable(s);
+3.  the likely test.
+
+| Dataset | Question                                                        |
+|------------------------------------|------------------------------------|
+| Farkas  | Do Control and AD animals differ in alternation?                |
+| Farkas  | Does alternation depend on genotype and age?                    |
+| Farkas  | Is locomotion associated with alternation?                      |
+| CFU     | Do bacterial counts differ between genotypes at one time point? |
+| CFU     | Are raw CFU counts skewed?                                      |
+| CFU     | Does log10 bacterial load depend on genotype and time?          |
+
+# Part 2: Reading and inspecting the Farkas dataset
+
+The Farkas dataset contains Y-maze behavioural data.
+
+The key variables are expected to include:
+
+| Variable      | Meaning                               |
+|---------------|---------------------------------------|
+| `Animal_ID`   | animal identifier                     |
+| `Genotype`    | genotype group, such as Control or AD |
+| `Seria`       | series or experimental batch          |
+| `Sex`         | animal sex                            |
+| `Age`         | age group                             |
+| `Locomotion`  | locomotion measurement                |
+| `Alternation` | Y-maze alternation score              |
+
+## Read the file
+
+The Farkas workbook has two title rows before the actual column names, so we use `skip = 2`.
+
+```{r}
+farkas_raw <- read_excel("Data_Farkas.xlsx", skip = 2)
+head(farkas_raw)
+glimpse(farkas_raw)
+```
+
+## Clean column names
+
+`clean_names()` makes the column names easier to use in R.
+
+For example:
+
+-   `Animal ID` becomes `animal_id`;
+-   `Genotype` becomes `genotype`;
+-   `Alternation` becomes `alternation`.
+
+```{r}
+farkas <- farkas_raw %>%
+  clean_names()
+
+names(farkas)
+```
+
+## Clean categorical variables
+
+The genotype column may contain both `Control` and `CONTROL`. R treats those as different values, so we should standardise the labels.
+
+```{r}
+farkas <- farkas %>%
+  mutate(
+    genotype = str_to_title(genotype),
+    genotype = factor(genotype),
+    sex = factor(sex),
+    age = factor(age),
+    seria = factor(seria)
+  )
+
+farkas %>% count(genotype)
+farkas %>% count(age)
+farkas %>% count(sex)
+```
+
+## Check missing values
+
+```{r}
+farkas %>%
+  summarise(
+    missing_alternation = sum(is.na(alternation)),
+    missing_locomotion = sum(is.na(locomotion))
+  )
+```
+
+Many R functions will ignore missing values only if we tell them to. For example, `mean(alternation)` will return `NA` if there are missing values, but `mean(alternation, na.rm = TRUE)` removes missing values before calculating the mean.
+
+# Part 3: Descriptive statistics, SD, and SE
+
+Before running a test, describe and plot the data.
+
+## Group summaries
+
+Calculate the mean, standard deviation, sample size, and standard error of alternation for each genotype.
+
+```{r}
+farkas %>%
+  group_by(genotype) %>%
+  summarise(
+    n = sum(!is.na(alternation)),
+    mean_alternation = mean(alternation, na.rm = TRUE),
+    sd_alternation = sd(alternation, na.rm = TRUE),
+    se_alternation = sd_alternation / sqrt(n),
+    .groups = "drop"
+  )
+```
+
+## What each command does
+
+-   `group_by(genotype)` tells R to calculate summaries separately for each genotype.
+-   `summarise()` creates one summary row per group.
+-   `n = sum(!is.na(alternation))` counts non-missing alternation values.
+-   `mean(..., na.rm = TRUE)` calculates the mean after removing missing values.
+-   `sd()` calculates the standard deviation.
+-   `se = sd / sqrt(n)` calculates the standard error.
+
+## Standard deviation versus standard error
+
+**Standard deviation** describes the spread of individual data points.
+
+**Standard error** describes the uncertainty around the estimated group mean.
+
+They answer different questions:
+
+| Statistic          | What it describes                         |
+|--------------------|-------------------------------------------|
+| Standard deviation | How variable are individual observations? |
+| Standard error     | How precisely have we estimated the mean? |
+
+In biological plots, it is important to label error bars clearly as SD, SE, or confidence interval.
+
+## Plot alternation by genotype
+
+```{r}
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Alternation by genotype",
+    x = "Genotype",
+    y = "Alternation"
+  )
+```
+
+## Exercise 2: summaries and plots
+
+Using the Farkas dataset:
+
+1.  Calculate the mean, SD, SE, and sample size for `alternation` grouped by `age`.
+2.  Make a boxplot of `alternation` by `age`.
+3.  Which age group has the higher mean alternation?
+4.  Are the groups very variable?
+
+Starter code:
+
+```{r, eval=FALSE}
+farkas %>%
+  group_by(age) %>%
+  summarise(
+    n = sum(!is.na(alternation)),
+    mean_alternation = mean(alternation, na.rm = TRUE),
+    sd_alternation = sd(alternation, na.rm = TRUE),
+    se_alternation = sd_alternation / sqrt(n),
+    .groups = "drop"
+  )
+
+ggplot(farkas, aes(x = age, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7)
+```
+
+# Part 4: Comparing two groups with t-tests
+
+A t-test compares the means of two groups.
+
+Here, we will ask:
+
+> Do Control and AD animals differ in alternation score?
+
+## Check the number of genotype groups
+
+```{r}
+farkas %>%
+  count(genotype)
+```
+
+A two-sample t-test requires exactly two groups.
+
+## Plot before testing
+
+```{r}
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Alternation by genotype",
+    x = "Genotype",
+    y = "Alternation"
+  )
+```
+
+## Welch two-sample t-test
+
+R's default two-sample t-test is Welch's t-test.
+
+```{r}
+t_genotype <- t.test(alternation ~ genotype, data = farkas)
+
+t_genotype
+```
+
+The formula:
+
+```{r, eval=FALSE}
+alternation ~ genotype
+```
+
+means:
+
+> Compare alternation values across genotype groups.
+
+## Understanding the output
+
+The t-test output includes:
+
+| Output | Meaning |
+|------------------------------------|------------------------------------|
+| `t` | test statistic |
+| `df` | degrees of freedom |
+| `p-value` | evidence against the null hypothesis |
+| `alternative hypothesis` | whether the test is two-sided or one-sided |
+| `95 percent confidence interval` | plausible range for the difference in means |
+| `sample estimates` | group means |
+
+## What is the null hypothesis?
+
+For this test:
+
+> Null hypothesis: mean alternation is the same in the two genotype groups.
+
+The alternative hypothesis is:
+
+> Alternative hypothesis: mean alternation differs between the two genotype groups.
+
+## Welch's t-test versus Student's t-test
+
+There are two common versions of the independent two-sample t-test.
+
+| Test             | Equal variances assumed? |
+|------------------|--------------------------|
+| Student's t-test | Yes                      |
+| Welch's t-test   | No                       |
+
+R uses Welch's t-test by default because it is more robust when the two groups have different variances.
+
+## Student's equal-variance t-test
+
+```{r}
+t.test(alternation ~ genotype, data = farkas, var.equal = TRUE)
+```
+
+Compare this to the Welch test.
+
+## t-test assumptions
+
+For an independent two-sample t-test, the main assumptions are:
+
+1.  The response variable is continuous.
+2.  The observations are independent.
+3.  The groups are independent.
+4.  The response is approximately normally distributed within each group, especially when sample sizes are small.
+5.  For Student's t-test, variances should be approximately equal.
+6.  Welch's t-test does not require equal variances.
+
+## Assumption check: approximate normality within groups
+
+Use Q-Q plots.
+
+```{r}
+ggplot(farkas, aes(sample = alternation)) +
+  stat_qq() +
+  stat_qq_line() +
+  facet_wrap(~ genotype) +
+  labs(
+    title = "Q-Q plots of alternation by genotype"
+  )
+```
+
+## Shapiro-Wilk test by group
+
+The Shapiro-Wilk test is a formal normality test.
+
+```{r}
+farkas %>%
+  group_by(genotype) %>%
+  summarise(
+    n = sum(!is.na(alternation)),
+    shapiro_p = shapiro.test(alternation)$p.value,
+    .groups = "drop"
+  )
+```
+
+The null hypothesis is:
+
+> The data are consistent with a normal distribution.
+
+A small p-value suggests evidence against normality. However, do not use Shapiro-Wilk as an automatic rule. Use it alongside plots, sample size, outliers, and the research question.
+
+## Assumption check: equal variances
+
+Welch's t-test does not require equal variances, but it is still helpful to look at spread across groups.
+
+```{r}
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Checking spread of alternation values by genotype",
+    x = "Genotype",
+    y = "Alternation"
+  )
+```
+
+Use Levene's test to assess equal variances.
+
+```{r}
+leveneTest(alternation ~ genotype, data = farkas)
+```
+
+Levene's test assumes independent observations, categorical groups, and a numeric response variable. It is less sensitive to non-normality than Bartlett's test, which is why it is often preferred for biological data.
+
+## Optional nonparametric comparison: Wilcoxon rank-sum test
+
+The Wilcoxon rank-sum test is a nonparametric alternative for two independent groups.
+
+```{r}
+wilcox.test(alternation ~ genotype, data = farkas)
+```
+
+The Wilcoxon test compares ranks rather than directly comparing means. It can be useful when the data are strongly skewed or contain outliers.
+
+## Exercise 3: t-test with another grouping variable
+
+Using the Farkas dataset:
+
+1.  Run a Welch t-test comparing `alternation` by `sex`.
+2.  Make a boxplot.
+3.  Make a Q-Q plot faceted by sex.
+4.  Run Levene's test.
+5.  Decide whether Welch's t-test seems reasonable.
+
+Starter code:
+
+```{r, eval=FALSE}
+t.test(alternation ~ sex, data = farkas)
+
+ggplot(farkas, aes(x = sex, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1)
+
+ggplot(farkas, aes(sample = alternation)) +
+  stat_qq() +
+  stat_qq_line() +
+  facet_wrap(~ sex)
+
+leveneTest(alternation ~ sex, data = farkas)
+```
+
+# Part 5: Reading and inspecting the CFU dataset
+
+The CFU dataset contains bacterial count data.
+
+The key variables are expected to include:
+
+| Variable      | Meaning               |
+|---------------|-----------------------|
+| `Repeat`      | experimental repeat   |
+| `Genotype`    | genotype group        |
+| `Hours`       | time point            |
+| `BactN`       | bacterial count       |
+| `BactN_log10` | log10 bacterial count |
+
+## Read and clean the file
+
+```{r}
+cfu_raw <- read_excel("CFU_SA_Simoes.xls", sheet = 1)
+
+cfu <- cfu_raw %>%
+  clean_names()
+
+glimpse(cfu)
+```
+
+Convert grouping variables to factors.
+
+```{r}
+cfu <- cfu %>%
+  mutate(
+    repeat = factor(repeat),
+    genotype = factor(genotype),
+    hours = factor(hours)
+  )
+
+cfu %>%
+  count(genotype, hours)
+```
+
+# Part 6: Normality, skew, and transformations
+
+The CFU dataset is a good example of why we need to inspect data before choosing a test.
+
+Raw count data are often skewed because:
+
+-   counts cannot go below zero;
+-   some samples can have very large values;
+-   biological growth can be multiplicative rather than additive.
+
+## Plot raw CFU counts
+
+```{r}
+ggplot(cfu, aes(x = bact_n)) +
+  geom_histogram(bins = 20) +
+  labs(
+    title = "Distribution of raw bacterial counts",
+    x = "Raw bacterial count",
+    y = "Number of observations"
+  )
+```
+
+## Plot log10 CFU counts
+
+```{r}
+ggplot(cfu, aes(x = bact_n_log10)) +
+  geom_histogram(bins = 20) +
+  labs(
+    title = "Distribution of log10 bacterial counts",
+    x = "log10 bacterial count",
+    y = "Number of observations"
+  )
+```
+
+## Compare raw and log10 counts by group
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "Raw bacterial counts by genotype and time",
+    x = "Genotype",
+    y = "Raw bacterial count"
+  )
+```
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "log10 bacterial counts by genotype and time",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  )
+```
+
+## Q-Q plots
+
+```{r}
+ggplot(cfu, aes(sample = bact_n)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    title = "Q-Q plot of raw bacterial counts"
+  )
+```
+
+```{r}
+ggplot(cfu, aes(sample = bact_n_log10)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    title = "Q-Q plot of log10 bacterial counts"
+  )
+```
+
+## Q-Q plots within groups
+
+It is often more useful to check the distribution within groups rather than pooling all observations.
+
+```{r}
+ggplot(cfu, aes(sample = bact_n_log10)) +
+  stat_qq() +
+  stat_qq_line() +
+  facet_grid(hours ~ genotype) +
+  labs(
+    title = "Q-Q plots of log10 bacterial counts by genotype and time"
+  )
+```
+
+## Shapiro-Wilk tests
+
+```{r}
+shapiro.test(cfu$bact_n)
+shapiro.test(cfu$bact_n_log10)
+```
+
+By group:
+
+```{r}
+cfu %>%
+  group_by(genotype, hours) %>%
+  summarise(
+    n = n(),
+    shapiro_p = shapiro.test(bact_n_log10)$p.value,
+    .groups = "drop"
+  )
+```
+
+## Exercise 4: raw versus log-transformed CFU
+
+Using the CFU dataset:
+
+1.  Compare the histogram of raw CFU counts to the histogram of log10 CFU counts.
+2.  Compare raw and log10 boxplots by genotype and time.
+3.  Which scale looks easier to interpret?
+4.  Which scale seems more appropriate for a parametric test?
+
+# Part 7: When to use a nonparametric test
+
+Use a nonparametric test when a parametric test is not a good fit for the data or question.
+
+Common reasons include:
+
+-   strongly skewed data;
+-   extreme outliers;
+-   small sample sizes with questionable normality;
+-   ordinal or rank-like data;
+-   a transformation does not help;
+-   comparing ranks makes more sense than comparing means.
+
+## Nonparametric tests are not assumption-free
+
+They still usually assume:
+
+-   independent observations;
+-   correct grouping;
+-   appropriate handling of paired or repeated data;
+-   a test that matches the experimental design.
+
+## Common nonparametric alternatives
+
+| Parametric test | Nonparametric alternative |
+|------------------------------------|------------------------------------|
+| Independent two-sample t-test | Wilcoxon rank-sum test / Mann-Whitney U test |
+| Paired t-test | Wilcoxon signed-rank test |
+| One-way ANOVA | Kruskal-Wallis test |
+| Pearson correlation | Spearman correlation |
+
+# Part 8: Wilcoxon rank-sum test using CFU data
+
+The Wilcoxon rank-sum test compares two independent groups using ranks.
+
+## Choose one time point
+
+First, choose one time point.
+
+```{r}
+levels(cfu$hours)
+```
+
+```{r}
+cfu_one_time <- cfu %>%
+  filter(hours == levels(hours)[1])
+
+cfu_one_time %>%
+  count(genotype)
+```
+
+## Plot the data
+
+```{r}
+ggplot(cfu_one_time, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "log10 bacterial counts at one time point",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  )
+```
+
+## Wilcoxon rank-sum test
+
+If there are exactly two genotype groups, use:
+
+```{r}
+wilcox.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Compare with Welch's t-test
+
+```{r}
+t.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Exercise 5: compare Welch and Wilcoxon
+
+Choose a different time point and repeat the analysis.
+
+Starter code:
+
+```{r, eval=FALSE}
+cfu_time2 <- cfu %>%
+  filter(hours == "YOUR_TIME_POINT")
+
+ggplot(cfu_time2, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1)
+
+wilcox.test(bact_n_log10 ~ genotype, data = cfu_time2)
+t.test(bact_n_log10 ~ genotype, data = cfu_time2)
+```
+
+Questions:
+
+1.  Do the two tests give similar conclusions?
+2.  Does the plot support the result?
+3.  Which would you report and why?
+
+# Part 9: One-way ANOVA using Farkas data
+
+A one-way ANOVA compares a continuous response across three or more groups.
+
+The Farkas dataset may not have many variables with more than two levels, so we will create a combined group variable from genotype and age.
+
+This lets us ask:
+
+> Does alternation differ among genotype-age groups?
+
+## Create a combined group variable
+
+```{r}
+farkas <- farkas %>%
+  mutate(genotype_age = interaction(genotype, age, sep = "_"))
+
+farkas %>%
+  count(genotype_age)
+```
+
+## Plot the data
+
+```{r}
+ggplot(farkas, aes(x = genotype_age, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Alternation by genotype-age group",
+    x = "Genotype-age group",
+    y = "Alternation"
+  )
+```
+
+## Run one-way ANOVA
+
+```{r}
+mod_oneway <- aov(alternation ~ genotype_age, data = farkas)
+
+summary(mod_oneway)
+```
+
+## What the formula means
+
+```{r, eval=FALSE}
+alternation ~ genotype_age
+```
+
+means:
+
+> Model alternation as a function of genotype-age group.
+
+The response variable is `alternation`.
+
+The grouping variable is `genotype_age`.
+
+## Interpreting the ANOVA table
+
+The ANOVA table includes:
+
+| Column    | Meaning                                                    |
+|-----------|------------------------------------------------------------|
+| `Df`      | degrees of freedom                                         |
+| `Sum Sq`  | variation attributed to each source                        |
+| `Mean Sq` | average variation                                          |
+| `F value` | ratio of between-group variation to within-group variation |
+| `Pr(>F)`  | p-value                                                    |
+
+The ANOVA p-value asks:
+
+> Is there evidence that at least one group mean differs from the others?
+
+It does not tell us which groups differ.
+
+## Post-hoc test: Tukey HSD
+
+```{r}
+TukeyHSD(mod_oneway)
+```
+
+Tukey's test compares all pairs of groups while adjusting for multiple comparisons.
+
+## ANOVA assumptions
+
+One-way ANOVA assumptions:
+
+1.  Observations are independent.
+2.  The response variable is continuous.
+3.  Residuals are approximately normally distributed.
+4.  Variances are approximately equal across groups.
+
+## Check residual normality
+
+```{r}
+oneway_resid <- residuals(mod_oneway)
+
+hist(oneway_resid, main = "Histogram of ANOVA residuals", xlab = "Residuals")
+
+qqnorm(oneway_resid)
+qqline(oneway_resid)
+
+shapiro.test(oneway_resid)
+```
+
+## Check equal variances
+
+```{r}
+leveneTest(alternation ~ genotype_age, data = farkas)
+```
+
+## Exercise 6: interpret one-way ANOVA
+
+Using the one-way ANOVA output:
+
+1.  What is the response variable?
+2.  What is the grouping variable?
+3.  How many groups are being compared?
+4.  What does the ANOVA p-value mean?
+5.  Why might we need Tukey's test afterward?
+
+# Part 10: Kruskal-Wallis test using CFU data
+
+The Kruskal-Wallis test is a nonparametric alternative to one-way ANOVA.
+
+It is useful for comparing three or more independent groups when the assumptions of ANOVA are questionable.
+
+## Run Kruskal-Wallis at one time point
+
+```{r}
+kruskal.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+If there are only two genotype groups, this will be similar in spirit to a Wilcoxon rank-sum test. If there are three or more genotype groups, it is the nonparametric counterpart to one-way ANOVA.
+
+## Pairwise Wilcoxon tests
+
+If there are more than two groups and the Kruskal-Wallis test suggests differences among groups, you may want pairwise comparisons.
+
+```{r}
+pairwise.wilcox.test(
+  x = cfu_one_time$bact_n_log10,
+  g = cfu_one_time$genotype,
+  p.adjust.method = "BH"
+)
+```
+
+`p.adjust.method = "BH"` applies Benjamini-Hochberg correction to adjust for multiple testing.
+
+## Compare to one-way ANOVA on log-transformed data
+
+```{r}
+mod_cfu_one_time <- aov(bact_n_log10 ~ genotype, data = cfu_one_time)
+summary(mod_cfu_one_time)
+```
+
+## Exercise 7: ANOVA versus Kruskal-Wallis
+
+At one CFU time point:
+
+1.  Run one-way ANOVA on `bact_n_log10`.
+2.  Run Kruskal-Wallis on `bact_n_log10`.
+3.  Compare the p-values.
+4.  Do the two approaches lead to the same broad conclusion?
+5.  Which one would you report and why?
+
+# Part 11: Two-way ANOVA and interactions
+
+Two-way ANOVA is used when we have:
+
+-   one continuous response variable;
+-   two categorical explanatory variables.
+
+It can test:
+
+-   the main effect of factor 1;
+-   the main effect of factor 2;
+-   the interaction between the two factors.
+
+# Two-way ANOVA using Farkas data
+
+## Research question
+
+> Does alternation depend on genotype, age, and their interaction?
+
+```{r}
+mod_farkas_2way <- aov(alternation ~ genotype * age, data = farkas)
+
+summary(mod_farkas_2way)
+```
+
+The formula:
+
+```{r, eval=FALSE}
+alternation ~ genotype * age
+```
+
+means:
+
+```{r, eval=FALSE}
+alternation ~ genotype + age + genotype:age
+```
+
+## Interpretation of model terms
+
+| Term           | Meaning                                            |
+|----------------|----------------------------------------------------|
+| `genotype`     | Is there an overall difference between genotypes?  |
+| `age`          | Is there an overall difference between age groups? |
+| `genotype:age` | Does the genotype effect depend on age?            |
+
+## Interaction plot
+
+```{r}
+ggplot(farkas, aes(x = age, y = alternation, colour = genotype, group = genotype)) +
+  stat_summary(fun = mean, geom = "point") +
+  stat_summary(fun = mean, geom = "line") +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.1) +
+  labs(
+    x = "Age",
+    y = "Mean alternation ± SE",
+    colour = "Genotype",
+    title = "Interaction plot: genotype and age"
+  )
+```
+
+## Assumption checks
+
+```{r}
+farkas_2way_resid <- residuals(mod_farkas_2way)
+
+hist(farkas_2way_resid, main = "Histogram of two-way ANOVA residuals", xlab = "Residuals")
+
+qqnorm(farkas_2way_resid)
+qqline(farkas_2way_resid)
+
+shapiro.test(farkas_2way_resid)
+
+leveneTest(alternation ~ genotype * age, data = farkas)
+```
+
+# Two-way ANOVA-style model using CFU data
+
+The CFU dataset lets us ask:
+
+> Does log10 bacterial load depend on genotype, time, and their interaction?
+
+```{r}
+mod_cfu_2way <- aov(bact_n_log10 ~ genotype * hours, data = cfu)
+
+summary(mod_cfu_2way)
+```
+
+## Interaction plot
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10, colour = genotype, group = genotype)) +
+  stat_summary(fun = mean, geom = "point", position = position_dodge(width = 0.2)) +
+  stat_summary(fun = mean, geom = "line", position = position_dodge(width = 0.2)) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.1, position = position_dodge(width = 0.2)) +
+  labs(
+    x = "Hours",
+    y = "Mean log10 CFU ± SE",
+    colour = "Genotype",
+    title = "Interaction plot: genotype and time"
+  )
+```
+
+## Important caution about repeat structure
+
+The CFU data include a `repeat` column. This may represent experimental repeat or batch.
+
+A simple model:
+
+```{r, eval=FALSE}
+aov(bact_n_log10 ~ genotype * hours, data = cfu)
+```
+
+is useful for learning the idea of an interaction.
+
+For a fuller analysis, we may need to consider whether repeat should be included as a blocking factor or whether a mixed-effects model is more appropriate.
+
+A simple blocking example is:
+
+```{r}
+mod_cfu_block <- aov(bact_n_log10 ~ genotype * hours + repeat, data = cfu)
+
+summary(mod_cfu_block)
+```
+
+## Exercise 8: interpret two-way ANOVA
+
+For either the Farkas or CFU model:
+
+1.  What are the two explanatory variables?
+2.  What is the response variable?
+3.  Is there evidence of a main effect of the first factor?
+4.  Is there evidence of a main effect of the second factor?
+5.  Is there evidence of an interaction?
+6.  What would an interaction mean biologically?
+
+# Part 12: Correlation and simple linear regression
+
+Correlation and regression are used when we are interested in the relationship between two continuous variables.
+
+In the Farkas dataset, we can ask:
+
+> Is locomotion associated with alternation?
+
+## Plot the relationship
+
+```{r}
+ggplot(farkas, aes(x = locomotion, y = alternation, colour = genotype)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(
+    x = "Locomotion",
+    y = "Alternation",
+    colour = "Genotype",
+    title = "Association between locomotion and alternation"
+  )
+```
+
+## Pearson correlation
+
+Pearson correlation tests for a linear association between two continuous variables.
+
+```{r}
+cor.test(farkas$locomotion, farkas$alternation, method = "pearson")
+```
+
+## Spearman correlation
+
+Spearman correlation uses ranks. It is useful when the relationship is monotonic but not necessarily linear, or when there are outliers.
+
+```{r}
+cor.test(farkas$locomotion, farkas$alternation, method = "spearman")
+```
+
+## Simple linear regression
+
+Linear regression estimates the relationship between a response variable and a predictor variable.
+
+```{r}
+mod_lm <- lm(alternation ~ locomotion, data = farkas)
+
+summary(mod_lm)
+```
+
+The formula:
+
+```{r, eval=FALSE}
+alternation ~ locomotion
+```
+
+means:
+
+> Model alternation as a function of locomotion.
+
+The slope tells us the expected change in alternation for a one-unit increase in locomotion.
+
+## Regression assumptions
+
+For simple linear regression, common assumptions include:
+
+1.  The relationship is approximately linear.
+2.  Observations are independent.
+3.  Residuals are approximately normally distributed.
+4.  Residual spread is roughly constant across fitted values.
+5.  There are no overly influential outliers.
+
+## Diagnostic plots
+
+```{r}
+par(mfrow = c(2, 2))
+plot(mod_lm)
+par(mfrow = c(1, 1))
+```
+
+## Exercise 9: correlation and regression
+
+Using the Farkas dataset:
+
+1.  Make a scatterplot of `locomotion` versus `alternation`.
+2.  Run Pearson correlation.
+3.  Run Spearman correlation.
+4.  Run simple linear regression.
+5.  Are locomotion and alternation associated?
+6.  Does correlation imply causation?
+
+# Part 13: Final decision checklist
+
+Before choosing a test, ask:
+
+1.  What is my biological or experimental question?
+2.  What is the response variable?
+3.  Is the response variable continuous, categorical, ordinal, or count-based?
+4.  What are the explanatory variables?
+5.  Are the explanatory variables categorical or continuous?
+6.  How many groups am I comparing?
+7.  Are observations independent, paired, or repeated?
+8.  Do the data show strong skew or outliers?
+9.  Does a transformation make sense?
+10. Am I running one test or many tests?
+11. Does the statistical test answer my actual question?
+
+# Part 14: Final practice activity
+
+Complete the table below.
+
+| Dataset | Question | Response | Explanatory variable(s) | Suggested test |
+|---------------|---------------|---------------|---------------|---------------|
+| Farkas | Do genotypes differ in alternation? |  |  |  |
+| Farkas | Does alternation differ across genotype-age groups? |  |  |  |
+| Farkas | Does alternation depend on genotype and age? |  |  |  |
+| Farkas | Is locomotion associated with alternation? |  |  |  |
+| CFU | Are raw counts skewed? |  |  |  |
+| CFU | Do two genotypes differ at one time point? |  |  |  |
+| CFU | Do multiple genotypes differ at one time point? |  |  |  |
+| CFU | Does bacterial load depend on genotype and time? |  |  |  |
+
+# Closing message
+
+There is rarely a single R command that is automatically "the right test." The right analysis depends on the biological question, the experimental design, the structure of the data, and whether the assumptions are reasonable.
+
+In this workshop, we used the Farkas dataset as a cleaner example for core tests, and the CFU dataset as a more realistic example where skew, transformations, and nonparametric alternatives matter.

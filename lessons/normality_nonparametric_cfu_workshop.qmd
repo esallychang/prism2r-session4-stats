@@ -258,7 +258,7 @@ For many common tests, the more relevant assumption is that the **residuals** ar
 
 For a two-sample t-test, we usually think about whether the response variable is reasonably close to normal within each group.
 
-For ANOVA, we usually think about whether the model residuals are reasonably close to normal.
+For ANOVA, we usually think about whether the model residuals are reasonably close to normal
 
 ## Key point
 
@@ -476,9 +476,7 @@ For example, the Wilcoxon rank-sum test and Kruskal-Wallis test assume independe
 
 # Wilcoxon rank-sum test: two independent groups
 
-The Wilcoxon rank-sum test is a nonparametric alternative to the independent two-sample t-test.
-
-It is also called the Mann-Whitney U test.
+The Wilcoxon rank-sum test is a nonparametric alternative to the independent two-sample t-test. It is also called the Mann-Whitney U test.
 
 It compares the ranks of values between two independent groups.
 
@@ -717,7 +715,7 @@ This is not necessarily the final "best" analysis for the experiment. It is a us
 A useful decision process:
 
 | Situation | Possible approach |
-|----|----|
+|------------------------------------|------------------------------------|
 | Two independent groups, approximately normal data | Welch t-test |
 | Two independent groups, strong skew/outliers | Wilcoxon rank-sum test |
 | Two paired groups | Paired t-test or Wilcoxon signed-rank test |

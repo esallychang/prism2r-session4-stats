@@ -36,3 +36,24 @@ alt_test_summary <- alt_test %>%
   )
 
 ```
+
+```{r}
+ggplot(cfu, aes(x = bact_n)) +
+  geom_histogram(bins = 20) +
+  labs(
+    title = "Distribution of raw bacterial counts",
+    x = "Raw bacterial count",
+    y = "Number of observations"
+  )
+
+```
+
+```{r}
+ggplot(cfu, aes(x = bact_n_log10)) +
+  geom_histogram(bins = 20) +
+  labs(
+    title = "Distribution of log10 bacterial counts",
+    x = "log10 bacterial count",
+    y = "Number of observations"
+  )
+```

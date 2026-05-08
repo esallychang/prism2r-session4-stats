@@ -1,0 +1,1129 @@
+---
+title: "One-way ANOVA Using Area Under the Curve"
+subtitle: "Part 6 of the Basic Hypothesis Testing Workshop"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+In this section of the workshop, we will use a student-supplied time-course dataset to learn how to compare more than two groups using **one-way ANOVA**.
+
+The dataset is useful because it gives us a realistic research situation:
+
+> We have several treatment groups measured repeatedly over time. How can we compare the overall response between treatments?
+
+One option is to summarise each replicate time-course using **area under the curve**, or **AUC**, and then compare those AUC values among treatment groups using a one-way ANOVA.
+
+By the end of this lesson, students should be able to:
+
+-   recognise when one-way ANOVA is appropriate;
+-   explain why ANOVA is preferable to running many separate t-tests;
+-   reshape a Prism-style wide dataset into tidy format;
+-   plot time-course data by treatment;
+-   calculate area under the curve for each biological or technical replicate;
+-   run a one-way ANOVA in R;
+-   interpret an ANOVA table;
+-   check basic ANOVA assumptions;
+-   run post-hoc tests after ANOVA;
+-   report ANOVA and post-hoc test results clearly.
+
+# Dataset for this section
+
+The main dataset for this lesson is:
+
+```{r}
+chen_file <- "Sample data_Chenoweth.xlsx"
+```
+
+This workbook contains a time-course style dataset with:
+
+-   a `Day` column;
+-   a `Control` group;
+-   four treatment groups;
+-   four replicate columns per group.
+
+The dataset is in a **Prism-style wide format**, where each replicate is stored in a separate column.
+
+That layout is common in spreadsheets and GraphPad Prism, but it is not the easiest format for analysis in R. We will start by reshaping it into tidy format.
+
+# Conceptual goal
+
+The overall workflow is:
+
+```{r, eval=FALSE}
+wide time-course data
+  -> tidy long-format data
+  -> plot response over time
+  -> calculate AUC for each replicate
+  -> compare AUC values among treatments with one-way ANOVA
+  -> run post-hoc comparisons if appropriate
+```
+
+# What is one-way ANOVA?
+
+A one-way ANOVA is used when we want to compare a continuous response variable across **three or more independent groups**.
+
+For example:
+
+| Research question | Response variable | Grouping variable |
+|------------------------|------------------------|------------------------|
+| Do treatments differ in total response over time? | AUC | Treatment |
+| Do doses differ in mean expression? | Expression | Dose group |
+| Do media conditions differ in cell viability? | Viability | Media condition |
+
+In this lesson, our response variable will be:
+
+```{r, eval=FALSE}
+auc
+```
+
+and our grouping variable will be:
+
+```{r, eval=FALSE}
+treatment
+```
+
+So our ANOVA formula will be:
+
+```{r, eval=FALSE}
+auc ~ treatment
+```
+
+# Why not just run lots of t-tests?
+
+If we have five groups, we might be tempted to run lots of pairwise t-tests:
+
+-   Control vs Treatment 1
+-   Control vs Treatment 2
+-   Control vs Treatment 3
+-   Control vs Treatment 4
+-   Treatment 1 vs Treatment 2
+-   Treatment 1 vs Treatment 3
+-   and so on...
+
+The problem is that every test has some chance of producing a false positive. When we run many tests, the chance of getting at least one false positive increases.
+
+ANOVA gives us an overall test first:
+
+> Is there evidence that at least one group differs from the others?
+
+If the ANOVA suggests evidence of differences among groups, then we can follow up with post-hoc tests that adjust for multiple comparisons.
+
+# What is area under the curve?
+
+Area under the curve, or AUC, is a way to summarise a time-course response into a single value. For example, suppose we measure response over several days. A replicate with consistently high values across time will have a larger AUC, and a replicate with consistently low values across time will have a smaller AUC.
+
+In this lesson, we will use AUC as a summary of each replicate's total response over the time course.
+
+## Important caution
+
+AUC is useful, but it is a summary. It collapses the full time-course shape into one number.
+
+Two curves can have similar AUC values but different shapes.
+
+For example:
+
+-   one curve may rise early and plateau;
+-   another may rise slowly but eventually catch up;
+-   both could have similar total area.
+
+So we should always plot the time-course data before relying only on AUC.
+
+# Setup
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+```
+
+We will also use optional packages for assumption checks and post-hoc summaries.
+
+```{r, eval=FALSE}
+install.packages("rstatix")
+install.packages("broom")
+install.packages("car")
+```
+
+```{r}
+library(rstatix)
+library(broom)
+library(car)
+```
+
+# Reading in the data
+
+First, check the sheet names.
+
+```{r}
+excel_sheets(chen_file)
+```
+
+The data are in the first sheet.
+
+Because the spreadsheet has a formatting row and grouped column headings, we will read the file without relying on the original column names.
+
+```{r}
+chen_raw <- read_excel(
+  chen_file,
+  sheet = 1,
+  skip = 2,
+  col_names = FALSE
+)
+
+glimpse(chen_raw)
+```
+
+The first imported column is blank in the original spreadsheet. The second column contains the day values. The remaining columns contain replicate measurements.
+
+```{r}
+chen_values <- chen_raw %>%
+  select(
+    day = 2,
+    3:22
+  )
+
+glimpse(chen_values)
+```
+
+Now we will assign informative names to the replicate columns.
+
+The dataset contains five groups:
+
+-   Control
+-   Treatment 1
+-   Treatment 2
+-   Treatment 3
+-   Treatment 4
+
+Each group has four replicate columns.
+
+```{r}
+treatment_names <- rep(
+  c("control", "treatment_1", "treatment_2", "treatment_3", "treatment_4"),
+  each = 4
+)
+
+replicate_names <- rep(
+  paste0("rep", 1:4),
+  times = 5
+)
+
+new_column_names <- c(
+  "day",
+  paste(treatment_names, replicate_names, sep = "_")
+)
+
+names(chen_values) <- new_column_names
+
+glimpse(chen_values)
+```
+
+# Reshaping from wide to long format
+
+Right now, each replicate is in its own column.
+
+For most tidyverse analyses, we want one observation per row.
+
+That means we want columns like:
+
+| day | treatment | replicate | response |
+|----:|-----------|-----------|---------:|
+|   0 | control   | rep1      |        0 |
+|   7 | control   | rep1      |     25.3 |
+|  14 | control   | rep1      |     52.4 |
+
+Use `pivot_longer()` to reshape the data.
+
+```{r}
+chen_long <- chen_values %>%
+  pivot_longer(
+    cols = -day,
+    names_to = c("treatment", "replicate"),
+    names_pattern = "(.+)_rep(\\d+)",
+    values_to = "response"
+  ) %>%
+  mutate(
+    treatment = str_replace_all(treatment, "_", " ") %>%
+      str_to_title(),
+    replicate = paste0("rep", replicate),
+    treatment = factor(
+      treatment,
+      levels = c("Control", "Treatment 1", "Treatment 2", "Treatment 3", "Treatment 4")
+    ),
+    replicate = factor(replicate)
+  )
+
+glimpse(chen_long)
+```
+
+Check that the reshaping worked.
+
+```{r}
+chen_long %>%
+  count(treatment, replicate)
+```
+
+Each treatment-replicate combination should have one value for each day.
+
+```{r}
+chen_long %>%
+  count(day)
+```
+
+# Plotting the time-course data
+
+Before calculating AUC or running ANOVA, we should visualise the data.
+
+## Plot individual replicate curves
+
+```{r}
+ggplot(chen_long, aes(x = day, y = response, colour = treatment, group = interaction(treatment, replicate))) +
+  geom_point(alpha = 0.7) +
+  geom_line(alpha = 0.6) +
+  labs(
+    title = "Individual replicate time-course curves",
+    x = "Day",
+    y = "Response",
+    colour = "Treatment"
+  )
+```
+
+## Plot mean response over time
+
+```{r}
+ggplot(chen_long, aes(x = day, y = response, colour = treatment, group = treatment)) +
+  stat_summary(fun = mean, geom = "point") +
+  stat_summary(fun = mean, geom = "line") +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.5) +
+  labs(
+    title = "Mean response over time by treatment",
+    x = "Day",
+    y = "Mean response ± SE",
+    colour = "Treatment"
+  )
+```
+
+## Discussion prompt
+
+Look at the time-course plots.
+
+-   Do the treatment groups appear to separate over time?
+-   Are differences visible early, late, or throughout the experiment?
+-   Do some groups have more variability than others?
+-   Does AUC seem like a reasonable summary?
+
+# Calculating area under the curve
+
+There are several R packages that can calculate AUC. To keep this workshop self-contained, we will write a small function using the trapezoid rule.
+
+## The trapezoid rule
+
+The trapezoid rule estimates the area under a curve by breaking it into trapezoids between neighbouring time points.
+
+For each pair of neighbouring time points:
+
+```{r, eval=FALSE}
+area = width * average height
+```
+
+In our dataset:
+
+-   the width is the difference between days;
+-   the heights are the two response values.
+
+## A simple AUC function
+
+```{r}
+auc_trapezoid <- function(x, y) {
+  # x should be the time variable
+  # y should be the response variable
+
+  # Make sure the values are ordered by time
+  ord <- order(x)
+  x <- x[ord]
+  y <- y[ord]
+
+  # Calculate widths between neighbouring x values
+  widths <- diff(x)
+
+  # Calculate average heights between neighbouring y values
+  avg_heights <- (head(y, -1) + tail(y, -1)) / 2
+
+  # Sum trapezoid areas
+  sum(widths * avg_heights, na.rm = TRUE)
+}
+```
+
+Test the function on one replicate.
+
+```{r}
+chen_long %>%
+  filter(treatment == "Control", replicate == "rep1")
+```
+
+```{r}
+auc_trapezoid(
+  x = chen_long$day[chen_long$treatment == "Control" & chen_long$replicate == "rep1"],
+  y = chen_long$response[chen_long$treatment == "Control" & chen_long$replicate == "rep1"]
+)
+```
+
+# Calculate AUC for each replicate
+
+Now calculate one AUC value for each treatment-replicate curve.
+
+```{r}
+chen_auc <- chen_long %>%
+  group_by(treatment, replicate) %>%
+  summarise(
+    auc = auc_trapezoid(day, response),
+    .groups = "drop"
+  )
+
+chen_auc
+```
+
+Each row now represents one replicate.
+
+This is the dataset we will use for one-way ANOVA.
+
+```{r}
+chen_auc %>%
+  count(treatment)
+```
+
+# Plotting AUC values
+
+Before running ANOVA, plot the AUC values.
+
+```{r}
+ggplot(chen_auc, aes(x = treatment, y = auc)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, size = 2) +
+  labs(
+    title = "Area under the curve by treatment",
+    x = "Treatment",
+    y = "Area under the curve"
+  )
+```
+
+## Add mean and standard error
+
+```{r}
+chen_auc_summary <- chen_auc %>%
+  group_by(treatment) %>%
+  summarise(
+    n = n(),
+    mean_auc = mean(auc),
+    sd_auc = sd(auc),
+    se_auc = sd_auc / sqrt(n),
+    .groups = "drop"
+  )
+
+chen_auc_summary
+```
+
+```{r}
+ggplot(chen_auc_summary, aes(x = treatment, y = mean_auc)) +
+  geom_col() +
+  geom_errorbar(
+    aes(ymin = mean_auc - se_auc, ymax = mean_auc + se_auc),
+    width = 0.2
+  ) +
+  labs(
+    title = "Mean AUC by treatment",
+    x = "Treatment",
+    y = "Mean AUC ± SE"
+  )
+```
+
+## Teaching note
+
+For small sample sizes, the plot with individual points is usually more informative than the bar plot.
+
+The bar plot can be useful for summarising means, but it hides the individual replicate values.
+
+# Running one-way ANOVA
+
+Now we can test whether mean AUC differs among treatments.
+
+```{r}
+mod_auc <- aov(auc ~ treatment, data = chen_auc)
+summary(mod_auc)
+```
+
+This is the one-way ANOVA model.
+
+```{r, eval=FALSE}
+auc ~ treatment
+```
+
+It means:
+
+> Model AUC as a function of treatment group.
+
+# Understanding the ANOVA table
+
+The ANOVA output includes several columns.
+
+| Column    | Meaning                                                    |
+|-----------|------------------------------------------------------------|
+| `Df`      | Degrees of freedom                                         |
+| `Sum Sq`  | Sum of squares, or variation attributed to each source     |
+| `Mean Sq` | Sum of squares divided by degrees of freedom               |
+| `F value` | Ratio of between-group variation to within-group variation |
+| `Pr(>F)`  | p-value                                                    |
+
+The main p-value answers:
+
+> Is there evidence that mean AUC differs among at least some of the treatment groups?
+
+## Important interpretation
+
+The ANOVA p-value does **not** tell us exactly which groups differ.
+
+It only tells us whether there is evidence of any group differences overall.
+
+If the ANOVA suggests differences among groups, we need post-hoc tests to identify which specific groups differ.
+
+# ANOVA as a linear model
+
+In R, ANOVA can also be run using `lm()`.
+
+```{r}
+mod_lm <- lm(auc ~ treatment, data = chen_auc)
+
+anova(mod_lm)
+summary(mod_lm)
+```
+
+The `anova()` output gives the ANOVA table.
+
+The `summary()` output gives model coefficients.
+
+For beginners, the ANOVA table is usually easier to interpret first.
+
+# ANOVA assumptions
+
+One-way ANOVA has several assumptions:
+
+1.  The observations are independent.
+2.  The residuals are approximately normally distributed.
+3.  The variances are approximately equal across groups.
+4.  The response variable is continuous.
+
+We will look at these one at a time.
+
+# Assumption 1: independence
+
+Independence means that each AUC value should represent an independent replicate.
+
+In this dataset, each AUC value comes from one treatment-replicate curve.
+
+However, students should ask:
+
+-   Are these biological replicates or technical replicates?
+-   Were all treatments measured in the same experiment?
+-   Are the replicate curves independent?
+-   Are there batch effects?
+-   Should experiment or plate be included as a blocking factor?
+
+## Teaching note
+
+ANOVA assumes that the replicate AUC values are independent.
+
+If the replicates are technical replicates from the same biological sample, treating them as independent would overstate the sample size.
+
+This is a biological design issue, not just an R issue.
+
+# Assumption 2: normality of residuals
+
+For ANOVA, we usually check the residuals from the model.
+
+```{r}
+model_residuals <- residuals(mod_auc)
+```
+
+## Histogram of residuals
+
+```{r}
+hist(
+  model_residuals,
+  main = "Histogram of ANOVA residuals",
+  xlab = "Residuals"
+)
+```
+
+## Q-Q plot of residuals
+
+```{r}
+qqnorm(model_residuals)
+qqline(model_residuals)
+```
+
+## Shapiro-Wilk test on residuals
+
+```{r}
+shapiro.test(model_residuals)
+```
+
+## Discussion prompt
+
+Look at the histogram, Q-Q plot, and Shapiro-Wilk result.
+
+-   Do the residuals look approximately normal?
+-   Are there strong outliers?
+-   Does the Shapiro-Wilk result agree with the plot?
+-   Given the small sample size, how much confidence should we place in the formal normality test?
+
+## Teaching note
+
+With small sample sizes, normality tests have limited power. A non-significant Shapiro-Wilk result does not prove the data are normal.
+
+With large sample sizes, tiny deviations from normality can become statistically significant.
+
+Use normality tests together with plots and scientific judgement.
+
+# Assumption 3: equal variances
+
+ANOVA assumes that the variability is roughly similar across groups.
+
+## Visual check
+
+```{r}
+ggplot(chen_auc, aes(x = treatment, y = auc)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, size = 2) +
+  labs(
+    title = "Checking spread of AUC values across treatment groups",
+    x = "Treatment",
+    y = "AUC"
+  )
+```
+
+## Levene's test
+
+Levene's test assesses whether groups have similar variances.
+
+```{r}
+leveneTest(auc ~ treatment, data = chen_auc)
+```
+
+## Fligner-Killeen test
+
+The Fligner-Killeen test is a nonparametric test for homogeneity of variances.
+
+```{r}
+fligner.test(auc ~ treatment, data = chen_auc)
+```
+
+## Teaching note
+
+As with normality tests, variance tests should not be used mechanically.
+
+They are most useful when combined with plots.
+
+# If assumptions are questionable
+
+If ANOVA assumptions look questionable, possible approaches include:
+
+-   checking the original data for entry errors;
+-   plotting the raw time-course curves;
+-   considering whether AUC is the right summary;
+-   transforming the response variable;
+-   using Welch's one-way ANOVA if variances differ;
+-   using a Kruskal-Wallis test;
+-   using a more advanced model for time-course or repeated-measures data.
+
+# Welch's one-way ANOVA
+
+Welch's one-way ANOVA is an alternative to standard one-way ANOVA when group variances are unequal.
+
+```{r}
+oneway.test(auc ~ treatment, data = chen_auc)
+```
+
+By default, `oneway.test()` does not assume equal variances.
+
+If we wanted the equal-variance version, we could use:
+
+```{r}
+oneway.test(auc ~ treatment, data = chen_auc, var.equal = TRUE)
+```
+
+## Discussion prompt
+
+Compare:
+
+```{r, eval=FALSE}
+summary(mod_auc)
+oneway.test(auc ~ treatment, data = chen_auc)
+```
+
+-   Are the p-values similar?
+-   Does the conclusion change?
+-   Which test would you report if variances looked quite different?
+
+# Kruskal-Wallis test as a nonparametric alternative
+
+The Kruskal-Wallis test is a nonparametric alternative to one-way ANOVA.
+
+It compares the ranks of values across groups.
+
+```{r}
+kruskal.test(auc ~ treatment, data = chen_auc)
+```
+
+## Important interpretation
+
+The Kruskal-Wallis test does not compare means in exactly the same way as ANOVA.
+
+It asks whether the distributions of ranks differ among groups.
+
+It is useful when the data are strongly non-normal or contain outliers, but it still assumes independent observations.
+
+# Post-hoc tests after ANOVA
+
+If the overall ANOVA suggests evidence of differences among treatments, we can run post-hoc tests.
+
+A common option is Tukey's Honest Significant Difference test.
+
+```{r}
+TukeyHSD(mod_auc)
+```
+
+This compares all pairs of treatment groups while adjusting for multiple comparisons.
+
+# Tidying the Tukey output
+
+The raw `TukeyHSD()` output is useful, but we can turn it into a tidy table.
+
+```{r}
+tukey_results <- TukeyHSD(mod_auc) %>%
+  broom::tidy()
+
+tukey_results
+```
+
+The important columns include:
+
+| Column        | Meaning                   |
+|---------------|---------------------------|
+| `contrast`    | Pairwise comparison       |
+| `estimate`    | Difference in group means |
+| `conf.low`    | Lower confidence interval |
+| `conf.high`   | Upper confidence interval |
+| `adj.p.value` | Adjusted p-value          |
+
+# Post-hoc tests compared to control only
+
+Sometimes the scientific question is not all pairwise comparisons.
+
+Instead, we may mainly want to compare each treatment to the control.
+
+In that case, we can use pairwise t-tests with p-value adjustment.
+
+```{r}
+pairwise.t.test(
+  x = chen_auc$auc,
+  g = chen_auc$treatment,
+  p.adjust.method = "BH"
+)
+```
+
+Or with Bonferroni correction:
+
+```{r}
+pairwise.t.test(
+  x = chen_auc$auc,
+  g = chen_auc$treatment,
+  p.adjust.method = "bonferroni"
+)
+```
+
+## Teaching note
+
+Tukey's test is designed for all pairwise comparisons after ANOVA.
+
+If the experimental question is specifically "Which treatments differ from control?", there are other methods such as Dunnett's test. Those are beyond this introductory session, but it is useful for students to know that the post-hoc test should match the research question.
+
+# Visualising post-hoc results
+
+A simple way to communicate results is to plot AUC values and annotate the main comparisons in the figure caption or accompanying text.
+
+```{r}
+ggplot(chen_auc, aes(x = treatment, y = auc)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, size = 2) +
+  labs(
+    title = "AUC by treatment group",
+    subtitle = "Post-hoc comparisons should be reported with adjusted p-values",
+    x = "Treatment",
+    y = "Area under the curve"
+  )
+```
+
+# Effect size
+
+A p-value tells us whether the observed differences are surprising under the null hypothesis.
+
+It does not tell us how large or important the differences are.
+
+For one-way ANOVA, a common effect size is eta-squared.
+
+```{r}
+eta_squared(mod_auc)
+```
+
+## Teaching note
+
+Encourage students to report:
+
+-   group means;
+-   variability;
+-   p-values;
+-   confidence intervals or post-hoc intervals;
+-   effect sizes where appropriate;
+-   clear plots.
+
+# Reporting the result
+
+## Example ANOVA reporting language
+
+> We summarised each replicate time course by calculating the area under the curve using the trapezoid rule. A one-way ANOVA was then used to test whether mean AUC differed among treatment groups. The ANOVA indicated \[evidence/no evidence\] of a treatment effect on AUC, F(df_between, df_within) = \[F value\], p = \[p-value\].
+
+## Example post-hoc reporting language
+
+> Tukey post-hoc comparisons were used to identify which treatment groups differed while adjusting for multiple comparisons. Treatment X had a significantly higher/lower mean AUC than Control, with an adjusted p-value of \[p-value\].
+
+## Example cautious language
+
+> Because the sample size was small and the data came from a time-course experiment, the AUC analysis should be interpreted as a summary-level comparison of total response over time. Differences in curve shape may not be fully captured by AUC.
+
+# Common pitfalls
+
+## Pitfall 1: Treating time points as independent
+
+If we compare every time point separately without accounting for repeated measurements, we may violate independence and inflate the number of tests.
+
+AUC helps avoid this by reducing each replicate curve to one value.
+
+## Pitfall 2: Ignoring the curve shape
+
+AUC captures total response, but not necessarily the timing or shape of the response.
+
+Always plot the time-course curves.
+
+## Pitfall 3: Running many t-tests without correction
+
+Multiple comparisons require adjusted p-values.
+
+## Pitfall 4: Forgetting what the replicate represents
+
+If the four columns are technical replicates from the same biological sample, the effective sample size is not four.
+
+The statistical analysis depends on the experimental design.
+
+## Pitfall 5: Reporting only "significant" or "not significant"
+
+Students should explain direction, magnitude, uncertainty, and biological meaning.
+
+# Student exercises
+
+## Exercise 1: Inspect and reshape the data
+
+1.  Read in the Chenoweth dataset.
+2.  Select the day column and replicate measurement columns.
+3.  Rename the columns so that each replicate name includes treatment and replicate number.
+4.  Use `pivot_longer()` to create a tidy dataset with columns:
+    -   `day`
+    -   `treatment`
+    -   `replicate`
+    -   `response`
+
+Starter code:
+
+```{r, eval=FALSE}
+chen_raw <- read_excel(
+  chen_file,
+  sheet = 1,
+  skip = 2,
+  col_names = FALSE
+)
+
+chen_values <- chen_raw %>%
+  select(
+    day = 2,
+    3:22
+  )
+```
+
+Question:
+
+> Why is the long-format version easier to use for plotting and statistical analysis?
+
+## Exercise 2: Plot the time-course data
+
+Using `chen_long`, make a plot showing response over time for each replicate.
+
+Starter code:
+
+```{r, eval=FALSE}
+ggplot(chen_long, aes(x = day, y = response, colour = treatment,
+                      group = interaction(treatment, replicate))) +
+  geom_point() +
+  geom_line()
+```
+
+Questions:
+
+1.  Which treatment appears to have the highest response over time?
+2.  Which treatment appears to have the lowest response over time?
+3.  Are differences between treatments consistent across the whole time course?
+
+## Exercise 3: Calculate AUC
+
+Use the `auc_trapezoid()` function to calculate AUC for each replicate.
+
+Starter code:
+
+```{r, eval=FALSE}
+chen_auc <- chen_long %>%
+  group_by(treatment, replicate) %>%
+  summarise(
+    auc = auc_trapezoid(day, response),
+    .groups = "drop"
+  )
+```
+
+Questions:
+
+1.  How many AUC values do you have per treatment?
+2.  What does each AUC value represent?
+3.  Why should you calculate AUC per replicate rather than from the treatment mean curve only?
+
+## Exercise 4: Plot AUC values
+
+Create a plot of AUC by treatment.
+
+Starter code:
+
+```{r, eval=FALSE}
+ggplot(chen_auc, aes(x = treatment, y = auc)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1)
+```
+
+Questions:
+
+1.  Which group has the largest median AUC?
+2.  Are there any possible outliers?
+3.  Do the group variances look similar?
+
+## Exercise 5: Run one-way ANOVA
+
+Run a one-way ANOVA testing whether AUC differs among treatments.
+
+Starter code:
+
+```{r, eval=FALSE}
+mod_auc <- aov(auc ~ treatment, data = chen_auc)
+summary(mod_auc)
+```
+
+Questions:
+
+1.  What is the response variable?
+2.  What is the explanatory variable?
+3.  What does the ANOVA p-value tell you?
+4.  What does the ANOVA p-value not tell you?
+
+## Exercise 6: Check assumptions
+
+Check the ANOVA residuals.
+
+Starter code:
+
+```{r, eval=FALSE}
+model_residuals <- residuals(mod_auc)
+
+hist(model_residuals)
+qqnorm(model_residuals)
+qqline(model_residuals)
+shapiro.test(model_residuals)
+```
+
+Questions:
+
+1.  Do the residuals look approximately normal?
+2.  Does the Shapiro-Wilk test agree with your visual impression?
+3.  Why should we be cautious with normality tests when sample sizes are small?
+
+## Exercise 7: Check equal variance
+
+Use a plot and Levene's test to assess whether variances look similar across treatment groups.
+
+Starter code:
+
+```{r, eval=FALSE}
+ggplot(chen_auc, aes(x = treatment, y = auc)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.1)
+
+leveneTest(auc ~ treatment, data = chen_auc)
+```
+
+Questions:
+
+1.  Do some groups look more variable than others?
+2.  What does Levene's test suggest?
+3.  Would you consider Welch's ANOVA?
+
+## Exercise 8: Compare ANOVA, Welch ANOVA, and Kruskal-Wallis
+
+Run all three tests:
+
+```{r, eval=FALSE}
+summary(mod_auc)
+
+oneway.test(auc ~ treatment, data = chen_auc)
+
+kruskal.test(auc ~ treatment, data = chen_auc)
+```
+
+Questions:
+
+1.  Do the tests give similar conclusions?
+2.  If they differ, why might that be?
+3.  Which test would you report and why?
+
+## Exercise 9: Post-hoc comparisons
+
+Run Tukey's post-hoc test.
+
+```{r, eval=FALSE}
+TukeyHSD(mod_auc)
+```
+
+Questions:
+
+1.  Which pairwise comparisons have small adjusted p-values?
+2.  Are any treatments significantly different from Control?
+3.  Are the results consistent with the AUC plot?
+
+## Exercise 10: Write a short results paragraph
+
+Write 3–5 sentences describing the analysis.
+
+Include:
+
+-   why AUC was calculated;
+-   what test was used;
+-   whether there was evidence of a treatment effect;
+-   what the post-hoc test suggested;
+-   one caution about interpretation.
+
+Template:
+
+> To compare the overall response among treatments, I calculated the area under the curve for each replicate time course. I then used a one-way ANOVA to test whether mean AUC differed by treatment. The ANOVA showed \[evidence/no evidence\] of a treatment effect, F(...)=..., p=.... Post-hoc testing suggested that \[summary of pairwise results\]. Because AUC summarises the full time course into one value, these results should be interpreted alongside the original time-course plots.
+
+# Instructor wrap-up
+
+Key messages to reinforce:
+
+1.  One-way ANOVA compares a continuous response across three or more independent groups.
+2.  In this lesson, AUC is the continuous response variable.
+3.  AUC summarises each replicate time-course into one value.
+4.  Always plot the original time-course curves before summarising with AUC.
+5.  ANOVA tells us whether there is evidence of group differences overall.
+6.  ANOVA does not tell us which groups differ; post-hoc tests are needed.
+7.  Assumptions should be checked using plots and residuals, not just automatic tests.
+8.  Welch's ANOVA can be useful when variances are unequal.
+9.  Kruskal-Wallis is a nonparametric alternative, but it answers a slightly different question.
+10. The analysis depends on what the replicates represent biologically.
+
+# Optional extension: comparing endpoint values
+
+AUC summarises the whole time course, but sometimes students may ask whether they can simply compare the final day.
+
+We can extract the final day:
+
+```{r}
+final_day <- max(chen_long$day)
+
+chen_final <- chen_long %>%
+  filter(day == final_day)
+
+chen_final
+```
+
+Run one-way ANOVA on final-day values:
+
+```{r}
+mod_final <- aov(response ~ treatment, data = chen_final)
+summary(mod_final)
+```
+
+Compare this to the AUC-based ANOVA.
+
+## Discussion prompt
+
+-   Does the final-day analysis give the same conclusion as the AUC analysis?
+-   Which analysis better matches the biological question?
+-   What information is lost when using only the final time point?
+
+# Optional extension: AUC from the mean curve
+
+Sometimes people calculate AUC from the mean curve for each treatment. This gives one AUC per treatment.
+
+```{r}
+mean_curves <- chen_long %>%
+  group_by(treatment, day) %>%
+  summarise(
+    mean_response = mean(response),
+    .groups = "drop"
+  )
+
+mean_auc <- mean_curves %>%
+  group_by(treatment) %>%
+  summarise(
+    auc_from_mean_curve = auc_trapezoid(day, mean_response),
+    .groups = "drop"
+  )
+
+mean_auc
+```
+
+## Important teaching point
+
+This is useful descriptively, but it is not enough for ANOVA because there is only one value per treatment.
+
+For statistical comparison, we need replicate-level AUC values.
+
+# Final decision checklist
+
+Before using AUC plus one-way ANOVA, ask:
+
+1.  Do I have a time-course or dose-response curve?
+2.  Does total response over the curve answer my biological question?
+3.  Do I have replicate curves?
+4.  Are the replicate curves independent?
+5.  Have I plotted the original curves?
+6.  Have I calculated AUC separately for each replicate?
+7.  Do the AUC values look approximately suitable for ANOVA?
+8.  Are the group variances reasonably similar?
+9.  Do I need post-hoc comparisons?
+10. Have I clearly stated that AUC summarises the curve into one value?

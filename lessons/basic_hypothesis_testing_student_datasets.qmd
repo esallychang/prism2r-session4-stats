@@ -39,7 +39,7 @@ For this session, the goal is not to turn students into statisticians in three h
 The workshop uses four student-supplied datasets.
 
 | Dataset | Description | Main workshop uses |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | `Data_Farkas.xlsx` | Y-maze behavioural data with genotype, sex, age, locomotion, and alternation score | Data inspection, t-tests, one-way/two-way ANOVA, standard error, correlation, simple linear regression |
 | `Sample data_Chenoweth.xlsx` | Prism-style time-course data with days and several treatment groups in wide format | Reshaping wide data, area under the curve, one-way ANOVA, post-hoc comparisons, multiple testing discussion |
 | `NW099_Willemsen.xlsx` | Western blot/protein stability-style dataset with CHX time points and treatment/plasmid conditions | Time-course plotting, AUC-style summaries, regression over time, interaction thinking |
@@ -48,7 +48,7 @@ The workshop uses four student-supplied datasets.
 # Suggested 3-hour structure
 
 | Time | Section | Main dataset(s) |
-|----------------------------:|----------------------|----------------------|
+|---:|----|----|
 | 0:00--0:20 | Choosing the right test | All datasets |
 | 0:20--0:45 | Inspecting, cleaning, summarising, and plotting | `Data_Farkas.xlsx` |
 | 0:45--1:10 | t-tests and nonparametric alternatives | `Data_Farkas.xlsx`, `CFU_SA_Simoes.xls` |
@@ -122,7 +122,7 @@ A useful decision process is:
 ## Dataset examples
 
 | Dataset | Example question | Possible method |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | Farkas | Do AD and control animals differ in alternation score? | t-test |
 | Farkas | Does alternation depend on genotype and age? | two-way ANOVA |
 | Farkas | Is locomotion associated with alternation? | correlation or linear regression |
@@ -951,7 +951,7 @@ This simple regression treats each time point as an observation. In a more advan
 Use this table as a final small-group activity. Ask students to fill in the suggested test and R formula before revealing the examples.
 
 | Dataset | Question | Suggested method | Example R formula/function |
-|------------------|------------------|------------------|------------------|
+|----|----|----|----|
 | Farkas | Do AD and control animals differ in alternation? | t-test | `t.test(Alternation ~ Genotype, data = farkas)` |
 | Farkas | Does alternation depend on genotype and age? | two-way ANOVA | `aov(Alternation ~ Genotype * Age, data = farkas)` |
 | Farkas | Is locomotion associated with alternation? | correlation | `cor.test(farkas$Locomotion, farkas$Alternation)` |

@@ -1,0 +1,649 @@
+---
+title: "Adding t-test Results to Visualisations in R"
+subtitle: "Add-on vignette using the Farkas dataset"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+This short vignette shows how to add t-test results to a plot using the **Farkas Y-maze dataset**.
+
+We will use the same example from the main workshop:
+
+> Do Control and AD animals differ in alternation score?
+
+The goals are to:
+
+-   make a boxplot/jitter plot of alternation by genotype;
+-   run a Welch two-sample t-test;
+-   extract the p-value from the t-test result;
+-   add the p-value to a `ggplot2` figure;
+-   compare manual annotation and package-based annotation;
+-   avoid common mistakes when adding statistical labels to figures.
+
+# Setup
+
+Load the packages.
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+```
+
+We will also use two optional packages for easier statistical annotation.
+
+```{r, eval=FALSE}
+install.packages("ggpubr")
+install.packages("ggsignif")
+```
+
+```{r}
+library(ggpubr)
+library(ggsignif)
+```
+
+# Read and prepare the Farkas data
+
+The Farkas dataset has two title rows before the actual column names, so we use `skip = 2`.
+
+```{r}
+farkas_raw <- read_excel("Data_Farkas.xlsx", skip = 2)
+
+farkas <- farkas_raw %>%
+  clean_names() %>%
+  mutate(
+    genotype = str_to_title(genotype),
+    genotype = factor(genotype),
+    sex = factor(sex),
+    age = factor(age),
+    seria = factor(seria)
+  )
+
+glimpse(farkas)
+```
+
+Check the genotype groups.
+
+```{r}
+farkas %>%
+  count(genotype)
+```
+
+# Make the base plot
+
+Before adding any statistical test result, make a clear plot of the data.
+
+```{r}
+p_base <- ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  labs(
+    title = "Alternation by genotype",
+    x = "Genotype",
+    y = "Alternation"
+  ) +
+  theme_classic()
+
+p_base
+```
+
+## Why use both boxplots and points?
+
+The boxplot summarises the distribution, but the individual points show the actual observations.
+
+This is especially useful when sample sizes are small or moderate.
+
+# Run the Welch two-sample t-test
+
+R's default two-sample t-test is Welch's t-test.
+
+```{r}
+ttest_genotype <- t.test(alternation ~ genotype, data = farkas)
+
+ttest_genotype
+```
+
+The formula:
+
+```{r, eval=FALSE}
+alternation ~ genotype
+```
+
+means:
+
+> Compare alternation values between genotype groups.
+
+Welch's t-test compares the two group means without assuming that the two groups have equal variances.
+
+# Extract the p-value
+
+The t-test result is an object that contains several pieces of information.
+
+```{r}
+names(ttest_genotype)
+```
+
+Extract the p-value.
+
+```{r}
+ttest_genotype$p.value
+```
+
+It is often useful to format the p-value for a plot label.
+
+```{r}
+p_value_label <- paste0("Welch t-test, p = ", signif(ttest_genotype$p.value, 3))
+
+p_value_label
+```
+
+`signif(..., 3)` rounds the p-value to three significant figures.
+
+# Approach 1: Add the p-value manually with `annotate()`
+
+The simplest approach is to manually add the p-value label.
+
+First, decide where the label should go.
+
+```{r}
+max_y <- max(farkas$alternation, na.rm = TRUE)
+
+max_y
+```
+
+Now add the label slightly above the largest data point.
+
+```{r}
+p_base +
+  annotate(
+    "text",
+    x = 1.5,
+    y = max_y * 1.08,
+    label = p_value_label
+  ) +
+  ylim(NA, max_y * 1.15)
+```
+
+## What this code does
+
+-   `annotate("text", ...)` adds text directly to the plot.
+-   `x = 1.5` puts the label halfway between the two genotype groups.
+-   `y = max_y * 1.08` places the label slightly above the highest data point.
+-   `ylim(NA, max_y * 1.15)` expands the y-axis so the label is not cut off.
+
+## Pros and cons
+
+| Approach | Pros | Cons |
+|----|----|----|
+| Manual `annotate()` | Flexible and transparent | You must position the label yourself |
+
+# Approach 2: Add a comparison bracket manually with `geom_signif()`
+
+The `ggsignif` package can add a bracket and p-value-style label.
+
+Before using this code, check the exact genotype labels.
+
+```{r}
+levels(farkas$genotype)
+```
+
+Then use those exact labels in `comparisons`.
+
+```{r}
+p_base +
+  geom_signif(
+    comparisons = list(c("Ad", "Control")),
+    test = "t.test",
+    test.args = list(var.equal = FALSE),
+    map_signif_level = FALSE
+  )
+```
+
+## Important note about group labels
+
+The comparison labels must exactly match the factor levels in the data.
+
+If your groups are labelled differently, update the comparison.
+
+For example:
+
+```{r, eval=FALSE}
+comparisons = list(c("AD", "Control"))
+comparisons = list(c("Ad", "Control"))
+comparisons = list(c("Control", "Ad"))
+```
+
+Use the version that matches your dataset.
+
+## What this code does
+
+-   `comparisons = list(c("Ad", "Control"))` tells R which two groups to compare.
+-   `test = "t.test"` tells `geom_signif()` to run a t-test.
+-   `test.args = list(var.equal = FALSE)` tells it to use Welch's t-test.
+-   `map_signif_level = FALSE` prints the p-value instead of stars.
+
+# Approach 3: Add a t-test result with `ggpubr::stat_compare_means()`
+
+The `ggpubr` package provides `stat_compare_means()`, which is a convenient way to add test results to a plot.
+
+```{r}
+p_base +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.format"
+  )
+```
+
+## What this code does
+
+-   `method = "t.test"` runs a t-test.
+-   `method.args = list(var.equal = FALSE)` uses Welch's t-test.
+-   `label = "p.format"` adds a formatted p-value to the plot.
+
+You can also label with significance stars:
+
+```{r}
+p_base +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.signif"
+  )
+```
+
+## Teaching note
+
+Significance stars can be visually convenient, but they can also encourage overly simplistic interpretation.
+
+For teaching, it is usually better to show the actual p-value.
+
+# Approach 4: Add both the test result and group means
+
+Sometimes it is helpful to show the group means as well as the t-test result.
+
+```{r}
+p_base +
+  stat_summary(
+    fun = mean,
+    geom = "point",
+    size = 4,
+    shape = 18
+  ) +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.format"
+  )
+```
+
+## What this code does
+
+-   `stat_summary(fun = mean, geom = "point")` adds the mean for each group.
+-   `shape = 18` uses a diamond shape for the mean.
+-   `stat_compare_means()` adds the t-test p-value.
+
+# Approach 5: Make a cleaner publication-style plot
+
+This version combines points, boxplots, group means, and a p-value label.
+
+```{r}
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA, width = 0.5) +
+  geom_jitter(width = 0.08, alpha = 0.7, size = 2) +
+  stat_summary(
+    fun = mean,
+    geom = "point",
+    size = 4,
+    shape = 18
+  ) +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.format"
+  ) +
+  labs(
+    title = "Alternation by genotype",
+    subtitle = "Welch two-sample t-test",
+    x = "Genotype",
+    y = "Alternation"
+  ) +
+  theme_classic()
+```
+
+# Adding the t-test result to a faceted plot
+
+Sometimes we want to compare genotypes within each age group.
+
+First, make the faceted plot.
+
+```{r}
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.08, alpha = 0.7, size = 2) +
+  facet_wrap(~ age) +
+  labs(
+    title = "Alternation by genotype within age groups",
+    x = "Genotype",
+    y = "Alternation"
+  ) +
+  theme_classic()
+```
+
+Add t-test results within each facet.
+
+```{r}
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.08, alpha = 0.7, size = 2) +
+  facet_wrap(~ age) +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.format"
+  ) +
+  labs(
+    title = "Alternation by genotype within age groups",
+    subtitle = "Welch t-test shown within each age group",
+    x = "Genotype",
+    y = "Alternation"
+  ) +
+  theme_classic()
+```
+
+## Important caution
+
+If you run a separate t-test within each age group, you are now doing multiple tests.
+
+That means you should think about multiple-testing correction or be clear that these are exploratory comparisons.
+
+For a more formal analysis of genotype and age together, a two-way ANOVA is usually more appropriate:
+
+```{r}
+aov(alternation ~ genotype * age, data = farkas) %>%
+  summary()
+```
+
+# Multiple comparisons caution
+
+Adding p-values to plots can be useful, but it can also make the figure look like the p-value is the only important result.
+
+When presenting a plot, also think about:
+
+-   effect size;
+-   direction of the difference;
+-   confidence intervals;
+-   sample size;
+-   biological relevance;
+-   whether the test matches the experimental design.
+
+A p-value label should support the figure, not replace interpretation.
+
+# Adding sample sizes to the plot
+
+It can also be helpful to show the number of observations in each group.
+
+```{r}
+sample_sizes <- farkas %>%
+  group_by(genotype) %>%
+  summarise(
+    n = sum(!is.na(alternation)),
+    .groups = "drop"
+  ) %>%
+  mutate(label = paste0("n = ", n))
+
+sample_sizes
+```
+
+Add sample size labels under the x-axis.
+
+```{r}
+p_base +
+  geom_text(
+    data = sample_sizes,
+    aes(
+      x = genotype,
+      y = min(farkas$alternation, na.rm = TRUE),
+      label = label
+    ),
+    inherit.aes = FALSE,
+    vjust = 1.5
+  ) +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.format"
+  )
+```
+
+Depending on the data range, you may need to adjust the y-position.
+
+# Adding a custom label with the p-value and test name
+
+If you want full control, make a label manually and add it with `annotate()`.
+
+```{r}
+custom_label <- paste0(
+  "Welch t-test\n",
+  "p = ", signif(ttest_genotype$p.value, 3)
+)
+
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA, width = 0.5) +
+  geom_jitter(width = 0.08, alpha = 0.7, size = 2) +
+  annotate(
+    "text",
+    x = 1.5,
+    y = max(farkas$alternation, na.rm = TRUE) * 1.08,
+    label = custom_label
+  ) +
+  ylim(NA, max(farkas$alternation, na.rm = TRUE) * 1.18) +
+  labs(
+    title = "Alternation by genotype",
+    x = "Genotype",
+    y = "Alternation"
+  ) +
+  theme_classic()
+```
+
+# Reporting the plot in text
+
+A figure should usually be accompanied by a sentence explaining the test.
+
+Example:
+
+> Alternation scores were compared between genotypes using Welch's two-sample t-test, which does not assume equal variances between groups. The plot shows individual animals, boxplots summarising the distribution, and the t-test p-value.
+
+If the result is significant:
+
+> Control and AD animals differed in alternation score by Welch's two-sample t-test, p = \[p-value\]. The direction and magnitude of the difference should be interpreted alongside the group means and individual data points.
+
+If the result is not significant:
+
+> We did not find evidence for a difference in alternation score between Control and AD animals using Welch's two-sample t-test, p = \[p-value\]. This does not prove that the groups are identical; it means that this dataset did not provide strong evidence of a difference.
+
+# Common errors
+
+## Error: comparison labels do not match group names
+
+If `geom_signif()` gives an error, check your factor levels.
+
+```{r}
+levels(farkas$genotype)
+```
+
+The comparison must match these names exactly.
+
+## Error: package not found
+
+Install the package first.
+
+```{r, eval=FALSE}
+install.packages("ggpubr")
+install.packages("ggsignif")
+```
+
+Then load it.
+
+```{r, eval=FALSE}
+library(ggpubr)
+library(ggsignif)
+```
+
+## Error: not enough y-axis space
+
+If the p-value label is cut off, expand the y-axis.
+
+```{r, eval=FALSE}
+ylim(NA, max_y * 1.2)
+```
+
+or use:
+
+```{r, eval=FALSE}
+coord_cartesian(ylim = c(NA, max_y * 1.2))
+```
+
+# Student exercises
+
+## Exercise 1: Add a p-value manually
+
+1.  Run a Welch t-test comparing alternation by genotype.
+2.  Extract the p-value.
+3.  Create a label that says `"Welch t-test, p = ..."`
+4.  Add it to a boxplot using `annotate()`.
+
+Starter code:
+
+```{r, eval=FALSE}
+ttest_genotype <- t.test(alternation ~ genotype, data = farkas)
+
+p_value_label <- paste0(
+  "Welch t-test, p = ",
+  signif(ttest_genotype$p.value, 3)
+)
+
+max_y <- max(farkas$alternation, na.rm = TRUE)
+
+p_base +
+  annotate(
+    "text",
+    x = 1.5,
+    y = max_y * 1.08,
+    label = p_value_label
+  ) +
+  ylim(NA, max_y * 1.15)
+```
+
+## Exercise 2: Use `stat_compare_means()`
+
+Use `ggpubr::stat_compare_means()` to add a Welch t-test p-value to the base plot.
+
+Starter code:
+
+```{r, eval=FALSE}
+p_base +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.format"
+  )
+```
+
+Question:
+
+> What changes if you use `label = "p.signif"` instead?
+
+## Exercise 3: Facet by age
+
+Make a plot of alternation by genotype, faceted by age, and add a t-test p-value within each facet.
+
+Starter code:
+
+```{r, eval=FALSE}
+ggplot(farkas, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.08, alpha = 0.7, size = 2) +
+  facet_wrap(~ age) +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.format"
+  ) +
+  theme_classic()
+```
+
+Question:
+
+> Why should we be cautious about interpreting several p-values from several facets?
+
+## Exercise 4: Add sample sizes
+
+Create a table of sample sizes by genotype and add the sample size labels to the plot.
+
+Starter code:
+
+```{r, eval=FALSE}
+sample_sizes <- farkas %>%
+  group_by(genotype) %>%
+  summarise(
+    n = sum(!is.na(alternation)),
+    .groups = "drop"
+  ) %>%
+  mutate(label = paste0("n = ", n))
+```
+
+Question:
+
+> Why is it useful to show sample sizes on a plot?
+
+# Instructor notes
+
+Key points to emphasise:
+
+1.  Adding a p-value to a plot does not replace explaining the result.
+2.  The plotted test must match the test described in the text.
+3.  Welch's t-test is usually the best default for independent two-group comparisons.
+4.  P-values should not be used alone; students should also discuss effect direction, magnitude, spread, and biological context.
+5.  Significance stars are convenient but can overemphasise arbitrary thresholds.
+6.  For multiple tests across facets, students should consider multiple-testing correction or use a model that better matches the design, such as two-way ANOVA.
+
+# Suggested answer language
+
+A student might write:
+
+> I plotted alternation scores for each genotype using a boxplot with individual animal data points overlaid. I added the p-value from Welch's two-sample t-test to the plot because this test compares the two group means without assuming equal variance. The p-value should be interpreted alongside the visible spread of the data and the overlap between groups.
+
+# Optional extension: save the plot
+
+To save a plot as a file:
+
+```{r}
+final_plot <- p_base +
+  stat_compare_means(
+    method = "t.test",
+    method.args = list(var.equal = FALSE),
+    label = "p.format"
+  )
+
+ggsave(
+  filename = "farkas_alternation_ttest_plot.png",
+  plot = final_plot,
+  width = 6,
+  height = 4,
+  dpi = 300
+)
+```

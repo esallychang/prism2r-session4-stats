@@ -76,7 +76,7 @@ After taking a look at `alt_test` dataframe, are there any obvious issues that w
 
 **Potential Issue 1:** **Column Name**
 
-It will be very hard to work with the `Animal ID` column as-is with the space in the name. This can cause issues with downstream steps referring to this column. Let's use a `tidyverse` function to modify this name.
+It will be very hard to work with the `Animal ID` column as-is with the space in the name. This can cause issues with downstream steps referring to this column. Let's use a `tidyverse` function to modify this name to `Animal_ID`.
 
 #### Exercise 1: Use tidyverse commands you remember! 
 
@@ -268,6 +268,19 @@ t_welch
 
 By default, R runs **Welch's two-sample t-test** for two independent groups.
 
+## Understanding the output
+
+The t-test output includes:
+
+| Output | Meaning |
+|------------------------------------|------------------------------------|
+| `t` | test statistic |
+| `df` | degrees of freedom |
+| `p-value` | evidence against the null hypothesis |
+| `alternative hypothesis` | whether the test is two-sided or one-sided |
+| `95 percent confidence interval` | plausible range for the difference in means |
+| `sample estimates` | group means |
+
 ### Why does R use Welch's t-test by default?
 
 There are two common versions of the independent two-sample t-test:
@@ -337,3 +350,581 @@ They can give noticeably different answers when:
 
 For most introductory biological data analyses, Welch's t-test is a good default for independent two-group comparisons unless there is a strong reason to assume equal variances.
 :::
+
+## **Visualizing t-test results**
+
+Before adding any statistical test result, make a clear plot of the data.
+
+```{r}
+p_base <- ggplot(alt_test, aes(x = Genotype, y = Alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  labs(
+    title = "Alternation by genotype",
+    x = "Genotype",
+    y = "Alternation"
+  ) +
+  theme_classic()
+
+p_base
+```
+
+## **Approach 1: Add the p-value manually with annotate()** 
+
+### Step 1: Extract p-value
+
+Remember, our t-test result is an object that contains several pieces of information, and we can use this to extract information for plotting.
+
+```{r}
+names(t_welch)
+```
+
+Extract the p-value.
+
+```{r}
+t_welch$p.value
+```
+
+#### Step 2: Create a p-value label 
+
+```{r}
+p_value_label <- paste0("Welch t-test, p = ", signif(t_welch$p.value, 3))
+
+p_value_label
+```
+
+It is often useful to format the p-value for a plot label. What do you think the command below is doing?
+
+-   `paste0()` concatenates any strings
+
+-   `signif(..., 3)` rounds the p-value to three significant figures.
+
+#### 3. Add the p-value with `annotate()`
+
+The simplest approach is to manually add the p-value label. First, decide where the label should go - in this case we would like it to be just above the maximum label in our boxplot.
+
+```{r}
+max_y <- max(alt_test$Alternation, na.rm = TRUE)
+
+max_y
+```
+
+Now add the label slightly above the largest data point.
+
+```{r}
+p_base +
+  annotate(
+    "text",
+    x = 1.5,
+    y = max_y * 1.08,
+    label = p_value_label
+  ) +
+  ylim(NA, max_y * 1.15)
+```
+
+**What this code does**
+
+-   `annotate("text", ...)` adds text directly to the plot.
+-   `x = 1.5` puts the label halfway between the two genotype groups.
+-   `y = max_y * 1.08` places the label slightly above the highest data point.
+-   `ylim(NA, max_y * 1.15)` expands the y-axis so the label is not cut off.
+
+### Approach 2: Add a comparison bracket manually with `geom_signif()`
+
+The `ggsignif` package can add a bracket and p-value-style label. Before using this code, check the exact genotype labels.
+
+```{r}
+levels(alt_test$Genotype)
+```
+
+Then use those exact labels in `comparisons`.
+
+```{r}
+p_base +
+  geom_signif(
+    comparisons = list(c("Ad", "Control")),
+    test = "t.test",
+    test.args = list(var.equal = FALSE),
+    map_signif_level = FALSE
+  )
+```
+
+#### What this code does
+
+-   `comparisons = list(c("Ad", "Control"))` tells R which two groups to compare.
+-   `test = "t.test"` tells `geom_signif()` to run a t-test.
+-   `test.args = list(var.equal = FALSE)` tells it to use Welch's t-test.
+-   `map_signif_level = FALSE` prints the p-value instead of stars
+
+Like last time, we could also be using `stat_compare_means()` from `ggpubr()`, and we will do so again below with ANOVA results!
+
+# Testing for Normality and Intro to Nonparametric Tests 
+
+In this section of the workshop, we will use the student-supplied Colony Forming Unit (CFU) dataset to think about a common question in biological data analysis:
+
+> What should we do when our data do not look normally distributed?
+
+This is where researchers often jump quickly to a "normality test" and then decide whether to use a t-test, ANOVA, or a nonparametric alternative. However, the decision is usually more nuanced than that.
+
+## Dataset for this section
+
+The main dataset for this lesson is:
+
+```{r}
+cfu_file <- "data/CFU_SA_Simoes.xls"
+```
+
+This dataset contains bacterial count data. The key columns are expected to include:
+
+| Column        | Meaning                           |
+|---------------|-----------------------------------|
+| `Repeat`      | Experimental repeat or replicate  |
+| `Genotype`    | Experimental group/genotype       |
+| `Hours`       | Time point                        |
+| `BactN`       | Bacterial number / CFU count      |
+| `BactN_log10` | Log10-transformed bacterial count |
+
+: This is a useful dataset for this section because CFU data are often:
+
+-   strictly positive;
+-   right-skewed;
+-   measured over several orders of magnitude;
+-   easier to visualise and analyse after log transformation.
+
+## Reading in the CFU data using more read_excel functionality
+
+First, check the sheet names.
+
+```{r}
+excel_sheets(cfu_file)
+```
+
+For this workshop, we will read the first sheet.
+
+```{r}
+cfu_raw <- read_excel(cfu_file, sheet = 1)
+
+glimpse(cfu_raw)
+```
+
+If needed, rename columns manually.
+
+```{r, eval=FALSE}
+cfu <- cfu_raw %>%
+  rename(
+    repeat_no = Repeat,
+    genotype = Genotype,
+    hours = Hours,
+    bact_n = BactN,
+    bact_n_log10 = BactN_log10
+  )
+```
+
+After cleaning, make sure that grouping variables are stored as categorical variables.
+
+```{r}
+cfu <- cfu %>%
+  mutate(
+    repeat_no = factor(repeat_no),
+    genotype = factor(genotype),
+    hours = factor(hours)
+  )
+
+glimpse(cfu)
+```
+
+## First look at the data
+
+```{r}
+cfu %>%
+  count(genotype, hours)
+```
+
+This tells us how many observations we have for each genotype and time point.
+
+```{r}
+cfu %>%
+  group_by(genotype, hours) %>%
+  summarise(
+    n = n(),
+    mean_raw = mean(bact_n, na.rm = TRUE),
+    median_raw = median(bact_n, na.rm = TRUE),
+    sd_raw = sd(bact_n, na.rm = TRUE),
+    mean_log10 = mean(bact_n_log10, na.rm = TRUE),
+    median_log10 = median(bact_n_log10, na.rm = TRUE),
+    sd_log10 = sd(bact_n_log10, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
+
+### Pause and Discuss
+
+Look at the mean and median for the raw CFU counts.
+
+-   Are they similar?
+-   Are they very different?
+-   What might that suggest about the shape of the data?
+-   Do the group sizes seem large enough that we don't need to worry about within-group deviations from normality?
+
+If the mean is much larger than the median, that can be a sign of right-skewed data.
+
+## Plotting raw CFU counts
+
+::: callout-note
+## Exercise 3a: Plotting distribution of CFU data
+
+Use your knowledge of ggplot() and the help documentation from `geom_histogram`() to generate a 20-bin histogram of the whole `bact_n` variable. Add informative title and axis labels!
+:::
+
+```{r}
+
+```
+
+This plot may be hard to interpret if some values are much larger than others. What we can certainly tell is that this is very right-skewed data!
+
+Raw count data often have a strong right skew. This is especially common for microbial counts, sequencing counts, fluorescence intensities, and other biological measurements that cannot go below zero but can have a long "tail" of very large values.
+
+## Plotting log10-transformed CFU counts
+
+The dataset already includes a log10-transformed count column - so let's see if this makes the data less right-skewed!
+
+::: callout-note
+## Exercise 3b: Plotting log-transformed data
+
+Adjust your plot above to use the log10-transformed count data for comparison.
+:::
+
+```{r}
+
+```
+
+## Discussion prompt
+
+Compare the raw-scale and log10-scale plots.
+
+-   Which is easier to read?
+-   Does the log10 transformation reduce skew?
+-   Are there still possible outliers or unusual points?
+
+Histograms are useful, but Q-Q plots are often better for assessing whether data are approximately normal. A Q-Q plot compares the observed values to what we would expect from a normal distribution.
+
+If the points fall roughly along the line, the data are approximately normal. Strong curves or extreme deviations suggest non-normality.
+
+## Q-Q plots
+
+### Q-Q plot for raw CFU counts
+
+```{r}
+ggplot(cfu, aes(sample = bact_n)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    title = "Q-Q plot of raw bacterial counts",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  )
+```
+
+### Q-Q plot for log10 CFU counts
+
+```{r}
+ggplot(cfu, aes(sample = bact_n_log10)) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    title = "Q-Q plot of log10 bacterial counts",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  )
+```
+
+### Q-Q plots by group
+
+Because normality should often be assessed within groups, we can facet the Q-Q plot.
+
+```{r}
+ggplot(cfu, aes(sample = bact_n_log10)) +
+  stat_qq() +
+  stat_qq_line() +
+  facet_grid(hours ~ genotype) +
+  labs(
+    title = "Q-Q plots of log10 bacterial counts by genotype and time",
+    x = "Theoretical quantiles",
+    y = "Sample quantiles"
+  )
+```
+
+::: callout-note
+## QQPlot Interpretation Note
+
+With small sample sizes, Q-Q plots can be hard to interpret. A few points can look irregular even if there is no major problem. With very large sample sizes, tiny deviations from normality can look statistically significant.
+
+The goal is not to find perfect normality. The goal is to decide whether the test is reasonably appropriate for the question and dataset.
+:::
+
+For many common tests, the more relevant assumption is that the **residuals** are approximately normally distributed, or that the values are approximately normally distributed **within each group**, depending on the model. A common misconception is that we need the entire dataset to be normally distributed before using a t-test or ANOVA.
+
+For a two-sample t-test, we usually think about whether the response variable is reasonably close to normal within each group.
+
+For ANOVA, we usually think about whether the model residuals are reasonably close to normal.
+
+## Shapiro-Wilk normality test
+
+The Shapiro-Wilk test is a formal test of normality.
+
+The null hypothesis is:
+
+> The data are consistent with a normal distribution.
+
+So if the p-value is small, that suggests evidence against normality.
+
+### Shapiro-Wilk test on raw counts
+
+```{r}
+shapiro.test(cfu$bact_n)
+```
+
+### Shapiro-Wilk test on log10 counts
+
+```{r}
+shapiro.test(cfu$bact_n_log10)
+```
+
+### Shapiro-Wilk tests by group
+
+It is usually more meaningful to check normality within each group or on model residuals (more on this later).
+
+```{r}
+
+```
+
+## Important caution
+
+Do not use Shapiro-Wilk as an automatic decision rule.
+
+For example, avoid this kind of thinking:
+
+> "If Shapiro-Wilk p \< 0.05, I must use a nonparametric test. If p \> 0.05, I must use a t-test or ANOVA."
+
+That is too simplistic.
+
+Instead, combine:
+
+-   the experimental design;
+-   plots;
+-   sample size;
+-   presence of outliers;
+-   whether the test is robust to assumption violations;
+-   whether transformation makes sense biologically;
+-   whether the nonparametric test answers the same question.
+
+## Equal variance assumption
+
+Normality is not the only assumption. Many parametric tests also assume that group variances are similar. For example, Student's t-test assumes equal variances. Welch's t-test does not. For ANOVA, standard one-way ANOVA assumes approximately equal variances across groups.
+
+## Visual check
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "Checking spread of log10 bacterial counts across groups",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  )
+```
+
+## Levene's test
+
+Levene's test can be used to test whether variances are similar across groups. Levene’s test checks whether the spread of values is similar across groups. Levene's test itself has assumptions: It assumes independent observations and categorical groups, but it is less sensitive to non-normality than an alternative called Bartlett’s test. It should be interpreted alongside plots, because outliers, small sample sizes, and non-independent samples can still make the result misleading.
+
+```{r}
+library(car)
+leveneTest(bact_n_log10 ~ genotype * hours, data = cfu)
+```
+
+By default, `leveneTest()` uses the **median** as the centre, which is sometimes called the **Brown-Forsythe version** of Levene’s test. This version is more robust to non-normality and outliers than the original mean-centered Levene’s test.
+
+**These results highlight why it is often safer to use Welch's t-test by default!**
+
+# When might we use a nonparametric test?
+
+Nonparametric tests can be useful when:
+
+-   the data are strongly skewed;
+-   there are substantial outliers;
+-   the sample size is small;
+-   the response is ordinal;
+-   a transformation does not improve the situation;
+-   we are more comfortable comparing ranks than means.
+
+::: callout-note
+## Warning about non-parametric tests
+
+However, nonparametric tests are not magic. They also have assumptions. For example, the Wilcoxon rank-sum test and Kruskal-Wallis test assume independent observations. They are not appropriate for paired/repeated measurements unless using the paired versions or more specialised methods.
+
+Also, many non-parametric tests do **not** test exactly the same thing as a t-test or ANOVA. A t-test compares group means, while Wilcoxon rank-sum compares the relative ranks of observations between groups.
+:::
+
+## Wilcoxon rank-sum test: two independent groups
+
+The Wilcoxon rank-sum test is a nonparametric alternative to the independent two-sample t-test. It is also called the Mann-Whitney U test. It compares the ranks of values between two independent groups.
+
+## Example question
+
+> At a specific time point, do bacterial counts differ between two genotypes?
+
+First, choose one time point.
+
+```{r}
+cfu_one_time <- cfu %>%
+  filter(hours == levels(hours)[1])
+
+cfu_one_time %>%
+  count(genotype)
+```
+
+Check how many genotype groups are present.
+
+```{r}
+levels(cfu_one_time$genotype)
+```
+
+If there are exactly two genotype groups at this time point, we can run:
+
+```{r}
+wilcox.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Compare with Welch's t-test
+
+```{r}
+t.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+## Discussion prompt
+
+Compare the Wilcoxon result and the t-test result.
+
+-   Do they lead to the same broad conclusion?
+-   Is one p-value much smaller or larger?
+-   Does the plot support the result?
+-   Which test would you feel more comfortable reporting, and why?
+
+# One-Way ANOVA on Area Under the Curve (AUC) Data
+
+In this section of the workshop, we will use a student-supplied time-course dataset to learn how to compare more than two groups using **one-way ANOVA**.
+
+The dataset is useful because it gives us a realistic research situation:
+
+> We have several treatment groups measured repeatedly over time. How can we compare the overall response between treatments?
+
+One option is to summarise each replicate time-course using **area under the curve**, or **AUC**, and then compare those AUC values among treatment groups using a one-way ANOVA.
+
+By the end of this lesson, students should be able to:
+
+-   recognise when one-way ANOVA is appropriate;
+-   explain why ANOVA is preferable to running many separate t-tests;
+-   reshape a Prism-style wide dataset into tidy format;
+-   plot time-course data by treatment;
+-   calculate area under the curve for each biological or technical replicate;
+-   run a one-way ANOVA in R;
+-   interpret an ANOVA table;
+-   check basic ANOVA assumptions;
+-   run post-hoc tests after ANOVA;
+-   report ANOVA and post-hoc test results clearly.
+
+## Dataset for this section
+
+The main dataset for this lesson is:
+
+```{r}
+chen_file <- "Sample data_Chenoweth.xlsx"
+```
+
+This workbook contains a time-course style dataset with:
+
+-   a `Day` column;
+-   a `Control` group;
+-   four treatment groups;
+-   four replicate columns per group.
+
+The dataset is in a **Prism-style wide format**, where each replicate is stored in a separate column.
+
+That layout is common in spreadsheets and GraphPad Prism, but it is not the easiest format for analysis in R. We will start by reshaping it into tidy format.
+
+## Conceptual goal
+
+The overall workflow is:
+
+```{r, eval=FALSE}
+wide time-course data
+  -> tidy long-format data
+  -> plot response over time
+  -> calculate AUC for each replicate
+  -> compare AUC values among treatments with one-way ANOVA
+  -> run post-hoc comparisons if appropriate
+```
+
+A one-way ANOVA is used when we want to compare a continuous response variable across **three or more independent groups**.
+
+For example:
+
+| Research question | Response variable | Grouping variable |
+|------------------------|------------------------|------------------------|
+| Do treatments differ in total response over time? | AUC | Treatment |
+| Do doses differ in mean expression? | Expression | Dose group |
+| Do media conditions differ in cell viability? | Viability | Media condition |
+
+: In this lesson, our response variable will be:
+
+```{r, eval=FALSE}
+auc
+```
+
+and our grouping variable will be:
+
+```{r, eval=FALSE}
+treatment
+```
+
+So our ANOVA formula will be:
+
+```{r, eval=FALSE}
+auc ~ treatment
+```
+
+## Why not just run lots of t-tests?
+
+If we have five groups, we might be tempted to run lots of pairwise t-tests:
+
+-   Control vs Treatment 1
+-   Control vs Treatment 2
+-   Control vs Treatment 3
+-   Control vs Treatment 4
+-   Treatment 1 vs Treatment 2
+-   Treatment 1 vs Treatment 3
+-   and so on...
+
+The problem is that every test has some chance of producing a false positive. When we run many tests, the chance of getting at least one false positive increases.
+
+ANOVA gives us an overall test first:
+
+> Is there evidence that at least one group differs from the others?
+
+If the ANOVA suggests evidence of differences among groups, then we can follow up with post-hoc tests that adjust for multiple comparisons.
+
+## Read the raw spreadsheet
+
+The first few rows have treatment names spread across columns, similar to a GraphPad Prism export. We will read the relevant range without using the first row as ordinary column names.
+
+```{r}
+chen_raw <- read_excel("data/Sample data_Chenoweth.xlsx",
+  range = "B2:V11",
+  col_names = FALSE
+)
+
+chen_raw
+```
