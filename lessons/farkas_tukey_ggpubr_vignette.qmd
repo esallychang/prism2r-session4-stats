@@ -1,0 +1,472 @@
+---
+title: "Plotting Tukey Test Results with ggpubr"
+subtitle: "Using the Farkas one-way ANOVA example"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+In this short vignette, we will add post-hoc comparison results to a plot using the Farkas dataset.
+
+In the main workshop, we used one-way ANOVA to ask:
+
+> Does alternation differ among genotype-age groups?
+
+The one-way ANOVA tested whether **at least one group mean differs from the others**. If the ANOVA suggests evidence of group differences, we often follow up with post-hoc tests, such as Tukey's HSD, to ask:
+
+> Which specific groups differ from each other?
+
+Here, we will use the `ggpubr` package to add pairwise comparison results to a plot.
+
+# Setup
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+library(ggpubr)
+```
+
+If needed, install `ggpubr` first:
+
+```{r, eval=FALSE}
+install.packages("ggpubr")
+```
+
+# Read and prepare the Farkas data
+
+```{r}
+farkas_raw <- read_excel("Data_Farkas.xlsx", skip = 2)
+
+farkas <- farkas_raw %>%
+  clean_names() %>%
+  mutate(
+    genotype = str_to_title(genotype),
+    genotype = factor(genotype),
+    age = factor(age),
+    sex = factor(sex),
+    seria = factor(seria),
+    genotype_age = interaction(genotype, age, sep = "_")
+  )
+
+farkas %>%
+  count(genotype_age)
+```
+
+The new variable `genotype_age` combines genotype and age into a single grouping variable.
+
+For example, a Control animal in one age group might become:
+
+```{r, eval=FALSE}
+Control_4M
+```
+
+This allows us to compare alternation across all genotype-age groups using one-way ANOVA.
+
+# Run the one-way ANOVA
+
+```{r}
+mod_oneway <- aov(alternation ~ genotype_age, data = farkas)
+
+summary(mod_oneway)
+```
+
+The ANOVA tests the null hypothesis:
+
+> All genotype-age groups have the same mean alternation.
+
+If the ANOVA p-value is small, this suggests that at least one group mean differs from the others.
+
+However, ANOVA does not tell us which groups differ.
+
+# Run Tukey's HSD test
+
+```{r}
+tukey_results <- TukeyHSD(mod_oneway)
+
+tukey_results
+```
+
+Tukey's HSD compares all pairs of groups while adjusting for multiple comparisons.
+
+The output includes:
+
+| Column  | Meaning                          |
+|---------|----------------------------------|
+| `diff`  | Difference between group means   |
+| `lwr`   | Lower end of confidence interval |
+| `upr`   | Upper end of confidence interval |
+| `p adj` | Adjusted p-value                 |
+
+# Basic plot of the groups
+
+Before adding p-values, make a clear plot of the data.
+
+```{r}
+p <- ggplot(farkas, aes(x = genotype_age, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  labs(
+    title = "Alternation by genotype-age group",
+    x = "Genotype-age group",
+    y = "Alternation"
+  ) +
+  theme_classic()
+
+p
+```
+
+This plot shows the individual observations as well as the distribution within each group.
+
+# Add pairwise comparisons using `stat_compare_means()`
+
+The `ggpubr::stat_compare_means()` function can add statistical comparisons to a `ggplot`.
+
+First, define the pairwise comparisons you want to show.
+
+```{r}
+levels(farkas$genotype_age)
+```
+
+Use the group names exactly as they appear in the output above.
+
+For example:
+
+```{r}
+my_comparisons <- list(
+  c("Ad_4M", "Control_4M"),
+  c("Ad_1Y", "Control_1Y")
+)
+```
+
+You may need to edit these group names depending on the actual levels in your dataset.
+
+Now add the comparisons to the plot.
+
+```{r}
+p +
+  stat_compare_means(
+    comparisons = my_comparisons,
+    method = "t.test",
+    label = "p.format"
+  )
+```
+
+## Important note
+
+This code uses pairwise t-tests for the displayed comparisons, not Tukey's HSD.
+
+That can be useful for showing selected comparisons, but it is not the same as plotting the Tukey-adjusted p-values.
+
+If you specifically want to display Tukey-adjusted p-values, we need to extract the Tukey results and add them manually.
+
+# Extract Tukey-adjusted p-values
+
+Convert the Tukey results into a data frame.
+
+```{r}
+tukey_df <- as.data.frame(tukey_results$genotype_age)
+
+tukey_df <- tukey_df %>%
+  rownames_to_column("comparison")
+
+tukey_df
+```
+
+The `comparison` column contains group comparisons, such as:
+
+```{r, eval=FALSE}
+Ad_4M-Control_4M
+```
+
+The adjusted p-value column is called:
+
+```{r, eval=FALSE}
+p adj
+```
+
+Because column names with spaces are awkward in R, rename the columns.
+
+```{r}
+tukey_df <- tukey_df %>%
+  rename(
+    p_adj = `p adj`,
+    conf_low = lwr,
+    conf_high = upr
+  )
+
+tukey_df
+```
+
+# Separate the comparison names
+
+To use these results in a plot, separate the comparison column into two group names.
+
+```{r}
+tukey_plot_df <- tukey_df %>%
+  separate(
+    comparison,
+    into = c("group1", "group2"),
+    sep = "-"
+  )
+
+tukey_plot_df
+```
+
+Now we have:
+
+-   `group1`
+-   `group2`
+-   `diff`
+-   `conf_low`
+-   `conf_high`
+-   `p_adj`
+
+# Choose comparisons to display
+
+Tukey's HSD compares all pairs of groups. If there are many groups, showing every comparison on the plot can become unreadable.
+
+For a workshop figure, it is usually better to show only the comparisons of biological interest.
+
+For example, we might want to compare AD and Control within each age group.
+
+```{r}
+target_comparisons <- c("Ad_4M-Control_4M", "Ad_1Y-Control_1Y")
+
+tukey_selected <- tukey_plot_df %>%
+  mutate(
+    comparison_forward = paste(group1, group2, sep = "-"),
+    comparison_reverse = paste(group2, group1, sep = "-")
+  ) %>%
+  filter(
+    comparison_forward %in% target_comparisons |
+      comparison_reverse %in% target_comparisons
+  )
+
+tukey_selected
+```
+
+If this returns zero rows, check the exact group labels:
+
+```{r}
+levels(farkas$genotype_age)
+tukey_plot_df
+```
+
+Then edit the comparison names accordingly.
+
+# Prepare labels for the plot
+
+Create a formatted p-value label.
+
+```{r}
+tukey_selected <- tukey_selected %>%
+  mutate(
+    p_label = paste0("Tukey p = ", signif(p_adj, 3))
+  )
+
+tukey_selected
+```
+
+We also need to tell `ggpubr` where to place the labels on the y-axis.
+
+```{r}
+max_y <- max(farkas$alternation, na.rm = TRUE)
+
+tukey_selected <- tukey_selected %>%
+  mutate(
+    y.position = max_y * seq(1.08, 1.20, length.out = n())
+  )
+
+tukey_selected
+```
+
+# Plot Tukey-adjusted p-values with `stat_pvalue_manual()`
+
+The `ggpubr::stat_pvalue_manual()` function allows us to add manually prepared p-values to a plot.
+
+```{r}
+p +
+  stat_pvalue_manual(
+    tukey_selected,
+    label = "p_label",
+    xmin = "group1",
+    xmax = "group2",
+    y.position = "y.position"
+  ) +
+  ylim(NA, max_y * 1.3)
+```
+
+This plot now shows Tukey-adjusted p-values for the selected comparisons.
+
+# Show significance stars instead of p-values
+
+Sometimes figures use significance stars.
+
+```{r}
+tukey_selected <- tukey_selected %>%
+  mutate(
+    p_stars = case_when(
+      p_adj < 0.001 ~ "***",
+      p_adj < 0.01 ~ "**",
+      p_adj < 0.05 ~ "*",
+      TRUE ~ "ns"
+    )
+  )
+
+p +
+  stat_pvalue_manual(
+    tukey_selected,
+    label = "p_stars",
+    xmin = "group1",
+    xmax = "group2",
+    y.position = "y.position"
+  ) +
+  ylim(NA, max_y * 1.3)
+```
+
+## Teaching note
+
+Stars can be useful for compact figures, but they hide the actual p-value.
+
+For teaching and reporting, it is often better to show the adjusted p-value or include it in the figure legend.
+
+# Alternative: plot all Tukey comparisons in a separate figure
+
+Instead of adding many brackets to a boxplot, we can plot the Tukey confidence intervals directly.
+
+Base R has a built-in plot method:
+
+```{r}
+plot(TukeyHSD(mod_oneway))
+```
+
+This shows the estimated differences between group means with confidence intervals.
+
+If a confidence interval crosses zero, that comparison is usually not statistically significant at the chosen confidence level.
+
+This can be easier to read than a boxplot with many brackets.
+
+# Reporting the result
+
+A short write-up might look like this:
+
+> We used one-way ANOVA to test whether alternation differed among genotype-age groups. Tukey's HSD was then used for post-hoc pairwise comparisons while adjusting for multiple comparisons. Selected Tukey-adjusted p-values were added to the plot to highlight comparisons of biological interest.
+
+If showing selected comparisons only, be clear:
+
+> For readability, only selected comparisons are shown on the figure. Tukey's HSD was performed across all genotype-age group pairs.
+
+# Common errors
+
+## Error: group names do not match
+
+If the plot does not work, check the group names.
+
+```{r}
+levels(farkas$genotype_age)
+```
+
+The values in `group1` and `group2` must match the x-axis group names exactly.
+
+## Error: p-value labels are cut off
+
+Increase the y-axis limit.
+
+```{r, eval=FALSE}
+ylim(NA, max_y * 1.4)
+```
+
+or use:
+
+```{r, eval=FALSE}
+coord_cartesian(ylim = c(NA, max_y * 1.4))
+```
+
+## Error: too many comparisons
+
+If there are many groups, adding all pairwise comparisons can make the plot unreadable.
+
+Instead, show:
+
+-   only planned comparisons;
+-   only comparisons against a control;
+-   or a separate Tukey confidence interval plot.
+
+# Student exercise
+
+Using the Farkas dataset:
+
+1.  Run a one-way ANOVA testing `alternation ~ genotype_age`.
+2.  Run `TukeyHSD()` on the ANOVA model.
+3.  Convert the Tukey output into a data frame.
+4.  Select one or two comparisons of interest.
+5.  Add the Tukey-adjusted p-values to a boxplot using `stat_pvalue_manual()`.
+
+Starter code:
+
+```{r, eval=FALSE}
+mod_oneway <- aov(alternation ~ genotype_age, data = farkas)
+
+tukey_results <- TukeyHSD(mod_oneway)
+
+tukey_df <- as.data.frame(tukey_results$genotype_age) %>%
+  rownames_to_column("comparison") %>%
+  rename(
+    p_adj = `p adj`,
+    conf_low = lwr,
+    conf_high = upr
+  ) %>%
+  separate(
+    comparison,
+    into = c("group1", "group2"),
+    sep = "-"
+  )
+```
+
+Then create labels:
+
+```{r, eval=FALSE}
+tukey_selected <- tukey_df %>%
+  slice(1:2) %>%
+  mutate(
+    p_label = paste0("Tukey p = ", signif(p_adj, 3)),
+    y.position = max(farkas$alternation, na.rm = TRUE) * c(1.08, 1.18)
+  )
+```
+
+Add to the plot:
+
+```{r, eval=FALSE}
+ggplot(farkas, aes(x = genotype_age, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_pvalue_manual(
+    tukey_selected,
+    label = "p_label",
+    xmin = "group1",
+    xmax = "group2",
+    y.position = "y.position"
+  ) +
+  ylim(NA, max(farkas$alternation, na.rm = TRUE) * 1.3) +
+  theme_classic()
+```
+
+# Key takeaways
+
+-   `TukeyHSD()` gives post-hoc comparisons after ANOVA.
+-   Tukey-adjusted p-values account for multiple pairwise comparisons.
+-   `ggpubr::stat_pvalue_manual()` can add those adjusted p-values to a plot.
+-   Do not overload a figure with too many brackets.
+-   The plotted comparisons should match the statistical analysis described in the text.
+-   Always show the actual data points when possible.

@@ -57,3 +57,28 @@ ggplot(cfu, aes(x = bact_n_log10)) +
     y = "Number of observations"
   )
 ```
+
+```{r}
+{r, eval=FALSE}
+cfu_time2 <- cfu %>%
+  filter(hours == "YOUR_TIME_POINT")
+
+ggplot(cfu_time2, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1)
+
+wilcox.test(bact_n_log10 ~ genotype, data = cfu_time2)
+t.test(bact_n_log10 ~ genotype, data = cfu_time2)
+```
+
+```{r}
+farkas %>%
+  group_by(genotype_age) %>%
+  summarise(
+    n = sum(!is.na(alternation)),
+    mean_alternation = mean(alternation, na.rm = TRUE),
+    sd_alternation = sd(alternation, na.rm = TRUE),
+    se_alternation = sd_alternation / sqrt(n),
+    .groups = "drop"
+  )
+```

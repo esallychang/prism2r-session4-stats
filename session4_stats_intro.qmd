@@ -50,7 +50,7 @@ alt_test <- read_excel("data/Data_Farkas.xlsx", skip = 2)
 
 ```
 
-Use your favorite function for looking at a new data table. \
+Use your favorite function for looking at a new data table.\
 
 ```{r}
 
@@ -78,7 +78,7 @@ After taking a look at `alt_test` dataframe, are there any obvious issues that w
 
 It will be very hard to work with the `Animal ID` column as-is with the space in the name. This can cause issues with downstream steps referring to this column. Let's use a `tidyverse` function to modify this name to `Animal_ID`.
 
-#### Exercise 1: Use tidyverse commands you remember! 
+#### Exercise 1: Use tidyverse commands you remember!
 
 ```{r}
 alt_test <- alt_test %>%
@@ -139,39 +139,20 @@ Both standard deviation and standard error are often shown in biological papers,
 Another quick `tidyverse` practice using some functions that hopefully are starting to seem familiar. Note you have to convert the formula for standard error to something R can understand as part of the command. Remember `na.rm = TRUE` where appropriate!
 :::
 
-```{r} # Fill in the rest of the command here}
+```{r}
+Fill in the rest of the command here
 
-alt_data_summary <- alt_data %>%
-  group_by(______, ______) %>%
-  summarise(
-    mean_alternation = mean(__________),
-    sd_alternation = sd(___________),
-    n = sum(!is.na(Alternation)),
-    se_alternation = _________ / ____________,
-    .groups = "drop"
-  )
+alt_data_summary \<- alt_data %\>% group_by(\_\_\_\_\_\_, \_\_\_\_\_\_) %\>% summarise( mean_alternation = mean(\_\_\_\_\_\_\_\_\_\_), sd_alternation = sd(\_\_\_\_\_\_\_\_\_\_\_), n = sum(!is.na(Alternation)), se_alternation = \_\_\_\_\_\_\_\_\_ / \_\_\_\_\_\_\_\_\_\_\_\_, .groups = "drop" )
 
 alt_data_summary
 
 ```
 
-## Plotting: What type of data visualization? 
+## Plotting: What type of data visualization?
 
 #### Option 1: Plot individual data points
 
 Don't worry, we will review what these different arguments from `ggplot()` mean.
-
-```{r plot-genotype-age}
-ggplot(alt_test, aes(x = Genotype, y = Alternation)) +
-  geom_boxplot(outlier.shape = NA) +
-  geom_jitter(width = 0.1, alpha = 0.7) +
-  facet_wrap(~ Age) +
-  labs(
-    title = "Y-maze alternation by genotype and age",
-    x = "Genotype",
-    y = "Alternation score"
-  )
-```
 
 #### Option 2: Plot means and standard errors
 
@@ -196,7 +177,7 @@ ggplot(alt_test_summary, aes(x = Genotype, y = mean_alternation)) +
 ```
 
 ::: callout-note
-## Discussion: Which plot? 
+## Discussion: Which plot?
 
 Which plot is more informative: the bar plot with SE error bars, or the boxplot with individual data points? Why? Does either give you more information about the possible significance of the test you plan to run?
 :::
@@ -233,9 +214,9 @@ For this dataset:
 
 In notation:
 
-\[ H_0: \mu*{Control} =* \mu{AD} \]
+\[ H_0: \mu\*{Control} =\* \mu{AD} \]
 
-\[ H_A: \mu*{Control}* \neq \mu{AD} \]
+\[ H_A: \mu\*{Control}\* \neq \mu{AD} \]
 
 The t-test produces:
 
@@ -286,7 +267,7 @@ The t-test output includes:
 There are two common versions of the independent two-sample t-test:
 
 | Test | Assumes equal variances? | R code |
-|----------------------|----------------------------:|----------------------|
+|----------------------|---------------------------:|----------------------|
 | Welch's t-test | No | `t.test(y ~ group, data = df)` |
 | Student's t-test / pooled t-test | Yes | `t.test(y ~ group, data = df, var.equal = TRUE)` |
 
@@ -369,7 +350,7 @@ p_base <- ggplot(alt_test, aes(x = Genotype, y = Alternation)) +
 p_base
 ```
 
-## **Approach 1: Add the p-value manually with annotate()** 
+## **Approach 1: Add the p-value manually with annotate()**
 
 ### Step 1: Extract p-value
 
@@ -385,7 +366,7 @@ Extract the p-value.
 t_welch$p.value
 ```
 
-#### Step 2: Create a p-value label 
+#### Step 2: Create a p-value label
 
 ```{r}
 p_value_label <- paste0("Welch t-test, p = ", signif(t_welch$p.value, 3))
@@ -458,7 +439,7 @@ p_base +
 
 Like last time, we could also be using `stat_compare_means()` from `ggpubr()`, and we will do so again below with ANOVA results!
 
-# Testing for Normality and Intro to Nonparametric Tests 
+# Testing for Normality and Intro to Nonparametric Tests
 
 In this section of the workshop, we will use the student-supplied Colony Forming Unit (CFU) dataset to think about a common question in biological data analysis:
 
@@ -694,8 +675,20 @@ shapiro.test(cfu$bact_n_log10)
 
 It is usually more meaningful to check normality within each group or on model residuals (more on this later).
 
-```{r}
+::: callout-note
+## Exercise 4
 
+Use the `group_by()` function from tidyverse to perform Shapiro-Wilk tests for each combination of genotype and hours. Starter code below!
+:::
+
+```{r}
+cfu %>%
+  group_by(____________) %>%
+  summarise(
+    n = n(),
+    shapiro_p = _____________,
+    .groups = "drop"
+  )
 ```
 
 ## Important caution
@@ -792,13 +785,42 @@ Check how many genotype groups are present.
 levels(cfu_one_time$genotype)
 ```
 
+## Plot the data
+
+```{r}
+ggplot(cfu_one_time, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "log10 bacterial counts at one time point",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  )
+```
+
 If there are exactly two genotype groups at this time point, we can run:
 
 ```{r}
 wilcox.test(bact_n_log10 ~ genotype, data = cfu_one_time)
 ```
 
-## Compare with Welch's t-test
+Note the similarity in format between this and running the original `t.test` command!
+
+### Interpreting Results
+
+The **W statistic** is the Wilcoxon test statistic calculated from the ranks of the data. You usually do not need to interpret W directly; it is mainly used to calculate the p-value.
+
+The **p-value = 0.9725** is very large, meaning there is no evidence of a difference between the two genotype groups. In other words, based on this test, the `bact_n_log10` values do not appear to be systematically higher in one genotype compared with the other.
+
+The warning:
+
+```         
+cannot compute exact p-value with ties
+```
+
+means some values in the dataset are repeated. Because the Wilcoxon test works by ranking values, tied values make it difficult for R to calculate an exact p-value. R still runs the test, but it uses an approximate p-value with a continuity correction instead.
+
+### Compare with Welch's t-test
 
 ```{r}
 t.test(bact_n_log10 ~ genotype, data = cfu_one_time)
@@ -813,118 +835,380 @@ Compare the Wilcoxon result and the t-test result.
 -   Does the plot support the result?
 -   Which test would you feel more comfortable reporting, and why?
 
-# One-Way ANOVA on Area Under the Curve (AUC) Data
+::: callout-note
+## Exercise 5: compare Welch and Wilcoxon
 
-In this section of the workshop, we will use a student-supplied time-course dataset to learn how to compare more than two groups using **one-way ANOVA**.
+Choose a different time point and repeat the analysis:
 
-The dataset is useful because it gives us a realistic research situation:
+-   Create a boxplot to visualize the data
 
-> We have several treatment groups measured repeatedly over time. How can we compare the overall response between treatments?
+-   Run a t-test
 
-One option is to summarise each replicate time-course using **area under the curve**, or **AUC**, and then compare those AUC values among treatment groups using a one-way ANOVA.
+-   Run a Wilcoxon test on the same data set
+:::
 
-By the end of this lesson, students should be able to:
+# Part 9: One-way ANOVA using Farkas data
 
--   recognise when one-way ANOVA is appropriate;
--   explain why ANOVA is preferable to running many separate t-tests;
--   reshape a Prism-style wide dataset into tidy format;
--   plot time-course data by treatment;
--   calculate area under the curve for each biological or technical replicate;
--   run a one-way ANOVA in R;
--   interpret an ANOVA table;
--   check basic ANOVA assumptions;
--   run post-hoc tests after ANOVA;
--   report ANOVA and post-hoc test results clearly.
+In this section, we will use the Farkas dataset to introduce **one-way ANOVA**.
 
-## Dataset for this section
+ANOVA stands for **analysis of variance**. Despite the name, ANOVA is usually used to test whether **group means** differ.
 
-The main dataset for this lesson is:
+A one-way ANOVA is used when we have:
 
-```{r}
-chen_file <- "Sample data_Chenoweth.xlsx"
-```
+-   one continuous response variable;
+-   one categorical explanatory variable;
+-   three or more groups to compare.
 
-This workbook contains a time-course style dataset with:
+For example, we might ask:
 
--   a `Day` column;
--   a `Control` group;
--   four treatment groups;
--   four replicate columns per group.
+> Does alternation differ among genotype-age groups?
 
-The dataset is in a **Prism-style wide format**, where each replicate is stored in a separate column.
+In this example:
 
-That layout is common in spreadsheets and GraphPad Prism, but it is not the easiest format for analysis in R. We will start by reshaping it into tidy format.
+| Role                 | Variable       |
+|----------------------|----------------|
+| Response variable    | `alternation`  |
+| Explanatory variable | `genotype_age` |
+| Test                 | One-way ANOVA  |
 
-## Conceptual goal
+: Why do we need ANOVA?
 
-The overall workflow is:
-
-```{r, eval=FALSE}
-wide time-course data
-  -> tidy long-format data
-  -> plot response over time
-  -> calculate AUC for each replicate
-  -> compare AUC values among treatments with one-way ANOVA
-  -> run post-hoc comparisons if appropriate
-```
-
-A one-way ANOVA is used when we want to compare a continuous response variable across **three or more independent groups**.
+### So far, we have used t-tests to compare two groups.
 
 For example:
 
-| Research question | Response variable | Grouping variable |
-|------------------------|------------------------|------------------------|
-| Do treatments differ in total response over time? | AUC | Treatment |
-| Do doses differ in mean expression? | Expression | Dose group |
-| Do media conditions differ in cell viability? | Viability | Media condition |
-
-: In this lesson, our response variable will be:
-
 ```{r, eval=FALSE}
-auc
+t.test(alternation ~ genotype, data = alt_test)
 ```
 
-and our grouping variable will be:
+A t-test is appropriate when we are comparing **two group means**.
+
+But what if we want to compare more than two groups?
+
+For example, suppose we want to compare:
+
+-   Control young animals;
+-   Control old animals;
+-   AD young animals;
+-   AD old animals.
+
+We could run lots of t-tests, but that creates a problem.
+
+Every time we run a hypothesis test, there is some chance of getting a false positive. If we run many t-tests, the chance of getting at least one false positive increases.
+
+One-way ANOVA gives us a single overall test:
+
+> Is there evidence that at least one group mean differs from the others?
+
+If the ANOVA suggests that there are differences among groups, we can then use a post-hoc test to ask which specific groups differ.
+
+# What does ANOVA compare?
+
+ANOVA compares two kinds of variation:
+
+1.  **Variation between groups**\
+    How different are the group means from each other?
+
+2.  **Variation within groups**\
+    How variable are the individual observations within each group?
+
+If the group means are very different compared with the amount of variation within the groups, ANOVA may find evidence that the groups differ.
+
+If the group means are similar, or if the data are very variable within groups, ANOVA may not find strong evidence of group differences.
+
+# The F statistic
+
+The main test statistic in ANOVA is the **F statistic**.
+
+Conceptually:
 
 ```{r, eval=FALSE}
-treatment
+F = variation between groups / variation within groups
 ```
 
-So our ANOVA formula will be:
+A larger F statistic suggests that the differences between group means are large relative to the variation within groups.
+
+The ANOVA p-value tells us how surprising that F statistic would be if the null hypothesis were true.
+
+# Null and alternative hypotheses
+
+For one-way ANOVA, the null hypothesis is:
+
+> All group means are equal.
+
+The alternative hypothesis is:
+
+> At least one group mean is different.
+
+Importantly, the ANOVA alternative hypothesis does **not** say that all groups are different from each other. It only says that at least one group differs.
+
+# One-way ANOVA versus two-way ANOVA
+
+In this section, we will create a single combined grouping variable called `genotype_age`.
+
+That means we are treating each genotype-age combination as one group.
+
+This gives us a **one-way ANOVA** because there is only one explanatory variable:
 
 ```{r, eval=FALSE}
-auc ~ treatment
+alternation ~ genotype_age
 ```
 
-## Why not just run lots of t-tests?
+Later, we could use a **two-way ANOVA**, where genotype and age are treated as separate explanatory variables:
 
-If we have five groups, we might be tempted to run lots of pairwise t-tests:
+```{r, eval=FALSE}
+alternation ~ genotype * age
+```
 
--   Control vs Treatment 1
--   Control vs Treatment 2
--   Control vs Treatment 3
--   Control vs Treatment 4
--   Treatment 1 vs Treatment 2
--   Treatment 1 vs Treatment 3
--   and so on...
+The one-way ANOVA asks:
 
-The problem is that every test has some chance of producing a false positive. When we run many tests, the chance of getting at least one false positive increases.
+> Do any genotype-age groups differ from each other?
 
-ANOVA gives us an overall test first:
+The two-way ANOVA asks more specific questions:
 
-> Is there evidence that at least one group differs from the others?
+> Is there an effect of genotype?\
+> Is there an effect of age?\
+> Does the effect of genotype depend on age?
 
-If the ANOVA suggests evidence of differences among groups, then we can follow up with post-hoc tests that adjust for multiple comparisons.
+Both are useful, but they answer different questions.
 
-## Read the raw spreadsheet
+# Create a combined group variable
 
-The first few rows have treatment names spread across columns, similar to a GraphPad Prism export. We will read the relevant range without using the first row as ordinary column names.
+The dataset may not have a single variable with many groups, so we will create one by combining `genotype` and `age`.
 
 ```{r}
-chen_raw <- read_excel("data/Sample data_Chenoweth.xlsx",
-  range = "B2:V11",
-  col_names = FALSE
-)
+alt_test_combined <- alt_test %>%
+  mutate(genotype_age = interaction(Genotype, Age, sep = "_"))
 
-chen_raw
+alt_test_combined %>%
+  count(genotype_age)
 ```
+
+## What this command does
+
+```{r, eval=FALSE}
+interaction(genotype, age, sep = "_")
+```
+
+creates a new grouping variable from the combination of genotype and age.
+
+For example, if an animal has:
+
+```{r, eval=FALSE}
+genotype = "Control"
+age = "4M"
+```
+
+then the combined group might be:
+
+```{r, eval=FALSE}
+Control_4M
+```
+
+This lets us compare alternation across all genotype-age combinations.
+
+# Summarise the groups
+
+Before running ANOVA, calculate summary statistics for each group.
+
+::: callout-note
+## Exercise 6
+
+Using the same `group_by` strategy we used above, create a table that summarizes `mean`, `sd` and `se` Alternation for each `genotype_age` group that we just created.
+:::
+
+```{r}
+
+```
+
+## Discussion prompt
+
+Look at the summary table.
+
+-   How many observations are in each group?
+-   Which group has the highest mean alternation?
+-   Which group has the lowest mean alternation?
+-   Are the standard deviations similar across groups?
+-   Are any groups much smaller than the others?
+
+# Plot the data
+
+Always plot the data before running a hypothesis test. Save the plot as an object called `anova_plot` so we can add information about post-hoc testing on top of the plot later.
+
+```{r}
+anova_plot <- ggplot(alt_test_combined, aes(x = genotype_age, y = Alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Alternation by genotype-age group",
+    x = "Genotype-age group",
+    y = "Alternation"
+  )
+
+anova_plot
+```
+
+## Why this plot is useful
+
+This plot helps us see:
+
+-   the centre of each group;
+-   the spread of values within each group;
+-   possible outliers;
+-   overlap between groups;
+-   whether the ANOVA result is likely to be meaningful.
+
+Even if a statistical test gives a small p-value, we still need to look at the data to understand the pattern.
+
+# Run the one-way ANOVA
+
+Now we can run the one-way ANOVA.
+
+```{r}
+mod_oneway <- aov(Alternation ~ genotype_age, data = alt_test_combined)
+
+summary(mod_oneway)
+```
+
+## What the formula means
+
+```{r, eval=FALSE}
+alternation ~ genotype_age
+```
+
+means:
+
+> Model alternation as a function of genotype-age group.
+
+The response variable is on the left side of the `~`.
+
+The explanatory variable is on the right side of the `~`.
+
+```{r, eval=FALSE}
+response ~ explanatory_variable
+```
+
+# Understanding the ANOVA table
+
+The ANOVA table usually contains the following columns:
+
+| Column    | Meaning                                                    |
+|-----------|------------------------------------------------------------|
+| `Df`      | Degrees of freedom                                         |
+| `Sum Sq`  | Sum of squares, or variation attributed to each source     |
+| `Mean Sq` | Sum of squares divided by degrees of freedom               |
+| `F value` | Ratio of between-group variation to within-group variation |
+| `Pr(>F)`  | p-value                                                    |
+
+The row for `genotype_age` tells us whether there is evidence that alternation differs among genotype-age groups.
+
+The `Residuals` row describes the variation left over within groups.
+
+## How to interpret the p-value
+
+The ANOVA p-value answers this question:
+
+> If all genotype-age groups truly had the same mean alternation, how surprising would it be to observe differences this large or larger?
+
+A small p-value suggests evidence against the null hypothesis that all group means are equal.
+
+A large p-value suggests that the observed group differences are not large relative to the variation within groups.
+
+## What the ANOVA p-value does not tell us
+
+The ANOVA p-value does **not** tell us:
+
+-   which groups differ from each other;
+-   how large the differences are;
+-   whether the differences are biologically meaningful;
+-   whether the model assumptions are valid.
+
+For those, we need plots, summaries, assumption checks, and post-hoc comparisons.
+
+### ANOVA using `lm()`
+
+ANOVA can also be written as a linear model.
+
+```{r}
+mod_oneway_lm <- lm(Alternation ~ genotype_age, data = alt_test_combined)
+
+anova(mod_oneway_lm)
+summary(mod_oneway_lm)
+```
+
+The `anova()` output gives the ANOVA table. The `summary()` output gives model coefficients. For beginners, the ANOVA table is often easier to interpret first.
+
+::: callout-note
+## Why aov() vs. lm()?
+
+`aov()` and `lm()` are fitting the same kind of model for a simple ANOVA. `aov()` gives output in the familiar ANOVA-table format, so it is nice for learning classic ANOVA. `lm()` is more general and helps us see that ANOVA is really part of the broader linear modelling framework. In this workshop, we used `aov()` first because it is easier to read, then show `lm()` to connect ANOVA to regression.
+:::
+
+## Post-hoc test: Tukey HSD
+
+If the ANOVA suggests that there are differences among groups, we may want to know which specific groups differ.
+
+A common post-hoc test is Tukey’s Honest Significant Difference test.
+
+```{r}
+TukeyHSD(mod_oneway_lm)
+```
+
+## What Tukey's test does
+
+Tukey’s test compares all pairs of groups while adjusting for multiple comparisons.
+
+For example, it may compare:
+
+-   Control_4M vs Control_1Y;
+-   Control_4M vs AD_4M;
+-   Control_4M vs AD_1Y;
+-   and so on.
+
+The output includes:
+
+| Column  | Meaning                          |
+|---------|----------------------------------|
+| `diff`  | Difference between group means   |
+| `lwr`   | Lower end of confidence interval |
+| `upr`   | Upper end of confidence interval |
+| `p adj` | Adjusted p-value                 |
+
+: The adjusted p-value accounts for the fact that many pairwise comparisons are being made.
+
+## Add pairwise comparisons to our plot using `stat_compare_means()`
+
+The `ggpubr::stat_compare_means()` function can add statistical comparisons to a `ggplot`.
+
+First, define the pairwise comparisons you want to show.
+
+```{r}
+levels(alt_test_combined$genotype_age)
+```
+
+Use the group names exactly as they appear in the output above.
+
+For example:
+
+```{r}
+my_comparisons <- list(
+  c("Ad_4M", "Control_4M"),
+  c("Ad_1Y", "Control_1Y")
+)
+```
+
+You may need to edit these group names depending on the actual levels in your dataset. Now add the comparisons to the plot.
+
+```{r}
+anova_plot +
+  stat_compare_means(
+    comparisons = my_comparisons,
+    method = "t.test",
+    label = "p.format",
+    p.adjust.methods = "tukey"
+  )
+```
+
+### Show more manual way of adding Tukey comparisons to your plot that demonstrates that you can extract results
+
+# Two-way ANOVA Tukey HSD 

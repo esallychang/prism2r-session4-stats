@@ -734,20 +734,16 @@ t.test(bact_n_log10 ~ genotype, data = cfu_one_time)
 
 ## Exercise 5: compare Welch and Wilcoxon
 
-Choose a different time point and repeat the analysis.
+Choose a different time point and repeat the analysis:
 
-Starter code:
+-   Create a boxplot to visualize the data
+
+-   Run a t-test
+
+-   Run Welch's t-test below
 
 ```{r, eval=FALSE}
-cfu_time2 <- cfu %>%
-  filter(hours == "YOUR_TIME_POINT")
 
-ggplot(cfu_time2, aes(x = genotype, y = bact_n_log10)) +
-  geom_boxplot(outlier.shape = NA) +
-  geom_jitter(width = 0.1)
-
-wilcox.test(bact_n_log10 ~ genotype, data = cfu_time2)
-t.test(bact_n_log10 ~ genotype, data = cfu_time2)
 ```
 
 Questions:

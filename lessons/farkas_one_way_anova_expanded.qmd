@@ -1,0 +1,596 @@
+---
+title: "One-way ANOVA Using the Farkas Dataset"
+subtitle: "Expanded workshop section"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Part 9: One-way ANOVA using Farkas data
+
+In this section, we will use the Farkas dataset to introduce **one-way ANOVA**.
+
+ANOVA stands for **analysis of variance**. Despite the name, ANOVA is usually used to test whether **group means** differ.
+
+A one-way ANOVA is used when we have:
+
+-   one continuous response variable;
+-   one categorical explanatory variable;
+-   three or more groups to compare.
+
+For example, we might ask:
+
+> Does alternation differ among genotype-age groups?
+
+In this example:
+
+| Role                 | Variable       |
+|----------------------|----------------|
+| Response variable    | `alternation`  |
+| Explanatory variable | `genotype_age` |
+| Test                 | One-way ANOVA  |
+
+# Setup
+
+Load the packages.
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+library(car)
+```
+
+If any packages are not installed, run:
+
+```{r, eval=FALSE}
+install.packages("tidyverse")
+install.packages("readxl")
+install.packages("janitor")
+install.packages("car")
+```
+
+# Read and prepare the Farkas data
+
+The Farkas workbook has two title rows before the actual column names, so we use `skip = 2`.
+
+```{r}
+farkas_raw <- read_excel("Data_Farkas.xlsx", skip = 2)
+
+farkas <- farkas_raw %>%
+  clean_names() %>%
+  mutate(
+    genotype = str_to_title(genotype),
+    genotype = factor(genotype),
+    sex = factor(sex),
+    age = factor(age),
+    seria = factor(seria)
+  )
+
+glimpse(farkas)
+```
+
+Check the main grouping variables.
+
+```{r}
+farkas %>% count(genotype)
+farkas %>% count(age)
+```
+
+# Why do we need ANOVA?
+
+So far, we have used t-tests to compare two groups.
+
+For example:
+
+```{r, eval=FALSE}
+t.test(alternation ~ genotype, data = farkas)
+```
+
+A t-test is appropriate when we are comparing **two group means**.
+
+But what if we want to compare more than two groups?
+
+For example, suppose we want to compare:
+
+-   Control young animals;
+-   Control old animals;
+-   AD young animals;
+-   AD old animals.
+
+We could run lots of t-tests, but that creates a problem.
+
+Every time we run a hypothesis test, there is some chance of getting a false positive. If we run many t-tests, the chance of getting at least one false positive increases.
+
+One-way ANOVA gives us a single overall test:
+
+> Is there evidence that at least one group mean differs from the others?
+
+If the ANOVA suggests that there are differences among groups, we can then use a post-hoc test to ask which specific groups differ.
+
+# What does ANOVA compare?
+
+ANOVA compares two kinds of variation:
+
+1.  **Variation between groups**\
+    How different are the group means from each other?
+
+2.  **Variation within groups**\
+    How variable are the individual observations within each group?
+
+If the group means are very different compared with the amount of variation within the groups, ANOVA may find evidence that the groups differ.
+
+If the group means are similar, or if the data are very variable within groups, ANOVA may not find strong evidence of group differences.
+
+# The F statistic
+
+The main test statistic in ANOVA is the **F statistic**.
+
+Conceptually:
+
+```{r, eval=FALSE}
+F = variation between groups / variation within groups
+```
+
+A larger F statistic suggests that the differences between group means are large relative to the variation within groups.
+
+The ANOVA p-value tells us how surprising that F statistic would be if the null hypothesis were true.
+
+# Null and alternative hypotheses
+
+For one-way ANOVA, the null hypothesis is:
+
+> All group means are equal.
+
+The alternative hypothesis is:
+
+> At least one group mean is different.
+
+Importantly, the ANOVA alternative hypothesis does **not** say that all groups are different from each other. It only says that at least one group differs.
+
+# One-way ANOVA versus two-way ANOVA
+
+In this section, we will create a single combined grouping variable called `genotype_age`.
+
+That means we are treating each genotype-age combination as one group.
+
+This gives us a **one-way ANOVA** because there is only one explanatory variable:
+
+```{r, eval=FALSE}
+alternation ~ genotype_age
+```
+
+Later, we could use a **two-way ANOVA**, where genotype and age are treated as separate explanatory variables:
+
+```{r, eval=FALSE}
+alternation ~ genotype * age
+```
+
+The one-way ANOVA asks:
+
+> Do any genotype-age groups differ from each other?
+
+The two-way ANOVA asks more specific questions:
+
+> Is there an effect of genotype?\
+> Is there an effect of age?\
+> Does the effect of genotype depend on age?
+
+Both are useful, but they answer different questions.
+
+# Create a combined group variable
+
+The Farkas dataset may not have a single variable with many groups, so we will create one by combining `genotype` and `age`.
+
+```{r}
+farkas <- farkas %>%
+  mutate(genotype_age = interaction(genotype, age, sep = "_"))
+
+farkas %>%
+  count(genotype_age)
+```
+
+## What this command does
+
+```{r, eval=FALSE}
+interaction(genotype, age, sep = "_")
+```
+
+creates a new grouping variable from the combination of genotype and age.
+
+For example, if an animal has:
+
+```{r, eval=FALSE}
+genotype = "Control"
+age = "4M"
+```
+
+then the combined group might be:
+
+```{r, eval=FALSE}
+Control_4M
+```
+
+This lets us compare alternation across all genotype-age combinations.
+
+# Summarise the groups
+
+Before running ANOVA, calculate summary statistics for each group.
+
+```{r}
+farkas %>%
+  group_by(genotype_age) %>%
+  summarise(
+    n = sum(!is.na(alternation)),
+    mean_alternation = mean(alternation, na.rm = TRUE),
+    sd_alternation = sd(alternation, na.rm = TRUE),
+    se_alternation = sd_alternation / sqrt(n),
+    .groups = "drop"
+  )
+```
+
+## Discussion prompt
+
+Look at the summary table.
+
+-   How many observations are in each group?
+-   Which group has the highest mean alternation?
+-   Which group has the lowest mean alternation?
+-   Are the standard deviations similar across groups?
+-   Are any groups much smaller than the others?
+
+# Plot the data
+
+Always plot the data before running a hypothesis test.
+
+```{r}
+ggplot(farkas, aes(x = genotype_age, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Alternation by genotype-age group",
+    x = "Genotype-age group",
+    y = "Alternation"
+  )
+```
+
+## Why this plot is useful
+
+This plot helps us see:
+
+-   the centre of each group;
+-   the spread of values within each group;
+-   possible outliers;
+-   overlap between groups;
+-   whether the ANOVA result is likely to be meaningful.
+
+Even if a statistical test gives a small p-value, we still need to look at the data to understand the pattern.
+
+# Run the one-way ANOVA
+
+Now we can run the one-way ANOVA.
+
+```{r}
+mod_oneway <- aov(alternation ~ genotype_age, data = farkas)
+
+summary(mod_oneway)
+```
+
+## What the formula means
+
+```{r, eval=FALSE}
+alternation ~ genotype_age
+```
+
+means:
+
+> Model alternation as a function of genotype-age group.
+
+The response variable is on the left side of the `~`.
+
+The explanatory variable is on the right side of the `~`.
+
+```{r, eval=FALSE}
+response ~ explanatory_variable
+```
+
+# Understanding the ANOVA table
+
+The ANOVA table usually contains the following columns:
+
+| Column    | Meaning                                                    |
+|-----------|------------------------------------------------------------|
+| `Df`      | Degrees of freedom                                         |
+| `Sum Sq`  | Sum of squares, or variation attributed to each source     |
+| `Mean Sq` | Sum of squares divided by degrees of freedom               |
+| `F value` | Ratio of between-group variation to within-group variation |
+| `Pr(>F)`  | p-value                                                    |
+
+The row for `genotype_age` tells us whether there is evidence that alternation differs among genotype-age groups.
+
+The `Residuals` row describes the variation left over within groups.
+
+## How to interpret the p-value
+
+The ANOVA p-value answers this question:
+
+> If all genotype-age groups truly had the same mean alternation, how surprising would it be to observe differences this large or larger?
+
+A small p-value suggests evidence against the null hypothesis that all group means are equal.
+
+A large p-value suggests that the observed group differences are not large relative to the variation within groups.
+
+## What the ANOVA p-value does not tell us
+
+The ANOVA p-value does **not** tell us:
+
+-   which groups differ from each other;
+-   how large the differences are;
+-   whether the differences are biologically meaningful;
+-   whether the model assumptions are valid.
+
+For those, we need plots, summaries, assumption checks, and post-hoc comparisons.
+
+# ANOVA using `lm()`
+
+ANOVA can also be written as a linear model.
+
+```{r}
+mod_oneway_lm <- lm(alternation ~ genotype_age, data = farkas)
+
+anova(mod_oneway_lm)
+summary(mod_oneway_lm)
+```
+
+The `anova()` output gives the ANOVA table.
+
+The `summary()` output gives model coefficients.
+
+For beginners, the ANOVA table is often easier to interpret first.
+
+# Post-hoc test: Tukey HSD
+
+If the ANOVA suggests that there are differences among groups, we may want to know which specific groups differ.
+
+A common post-hoc test is Tukey’s Honest Significant Difference test.
+
+```{r}
+TukeyHSD(mod_oneway)
+```
+
+## What Tukey's test does
+
+Tukey’s test compares all pairs of groups while adjusting for multiple comparisons.
+
+For example, it may compare:
+
+-   Control_4M vs Control_1Y;
+-   Control_4M vs AD_4M;
+-   Control_4M vs AD_1Y;
+-   and so on.
+
+The output includes:
+
+| Column  | Meaning                          |
+|---------|----------------------------------|
+| `diff`  | Difference between group means   |
+| `lwr`   | Lower end of confidence interval |
+| `upr`   | Upper end of confidence interval |
+| `p adj` | Adjusted p-value                 |
+
+The adjusted p-value accounts for the fact that many pairwise comparisons are being made.
+
+## Important caution
+
+Do not jump straight to Tukey’s test without first understanding the overall ANOVA and the plot.
+
+Post-hoc tests are follow-up tools. They help identify where differences may be, but they do not replace visualisation or biological interpretation.
+
+# ANOVA assumptions
+
+One-way ANOVA has several assumptions.
+
+## Assumption 1: independent observations
+
+Each observation should be independent.
+
+For this dataset, that means each animal’s alternation score should be independent of the others.
+
+Potential problems would include:
+
+-   repeated measurements from the same animal;
+-   multiple observations from the same cage treated as independent;
+-   strong batch effects not accounted for in the model.
+
+This assumption comes from the experimental design and cannot be fully checked with a plot.
+
+## Assumption 2: continuous response variable
+
+The response variable should be numeric and approximately continuous.
+
+Here, `alternation` is numeric, so this assumption is reasonable.
+
+## Assumption 3: residuals are approximately normally distributed
+
+For ANOVA, we usually check the residuals from the model rather than the raw values pooled across all groups.
+
+Residuals are the differences between the observed values and the values predicted by the model.
+
+```{r}
+oneway_resid <- residuals(mod_oneway)
+```
+
+### Histogram of residuals
+
+```{r}
+hist(
+  oneway_resid,
+  main = "Histogram of ANOVA residuals",
+  xlab = "Residuals"
+)
+```
+
+### Q-Q plot of residuals
+
+```{r}
+qqnorm(oneway_resid)
+qqline(oneway_resid)
+```
+
+### Shapiro-Wilk test of residuals
+
+```{r}
+shapiro.test(oneway_resid)
+```
+
+## How to interpret residual normality checks
+
+The residuals do not need to be perfectly normal.
+
+Instead, we ask:
+
+-   Are the residuals strongly skewed?
+-   Are there extreme outliers?
+-   Does the Q-Q plot show major departures from the line?
+-   Is the sample size large enough that mild non-normality is less concerning?
+
+The Shapiro-Wilk test can be useful, but it should not be used as an automatic decision rule.
+
+A small p-value suggests evidence against normality, but with larger sample sizes even small deviations may become significant.
+
+A large p-value does not prove that the residuals are normal, especially with small sample sizes.
+
+# Assumption 4: similar variances across groups
+
+ANOVA assumes that the spread of values is roughly similar across groups.
+
+This is also called **homogeneity of variance**.
+
+## Visual check
+
+```{r}
+ggplot(farkas, aes(x = genotype_age, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Checking spread across genotype-age groups",
+    x = "Genotype-age group",
+    y = "Alternation"
+  )
+```
+
+Look for whether some groups have much wider spread than others.
+
+## Levene's test
+
+Levene’s test checks whether group variances are similar.
+
+```{r}
+leveneTest(alternation ~ genotype_age, data = farkas)
+```
+
+Levene’s test is often preferred over Bartlett’s test for biological data because it is less sensitive to departures from normality.
+
+## How to interpret Levene's test
+
+The null hypothesis of Levene’s test is:
+
+> The group variances are equal.
+
+A small p-value suggests evidence that the variances differ across groups.
+
+However, as with normality tests, do not use Levene’s test mechanically. Interpret it alongside the plot and the sample sizes.
+
+# What if assumptions are questionable?
+
+If ANOVA assumptions look questionable, possible options include:
+
+-   check the data for errors or impossible values;
+-   consider whether a transformation is appropriate;
+-   use Welch’s one-way ANOVA if variances are unequal;
+-   use a nonparametric alternative such as Kruskal-Wallis;
+-   use a more appropriate model if observations are not independent.
+
+## Welch’s one-way ANOVA
+
+Welch’s one-way ANOVA is useful when variances differ across groups.
+
+```{r}
+oneway.test(alternation ~ genotype_age, data = farkas)
+```
+
+By default, `oneway.test()` does not assume equal variances.
+
+For comparison, the equal-variance version is:
+
+```{r}
+oneway.test(alternation ~ genotype_age, data = farkas, var.equal = TRUE)
+```
+
+## Kruskal-Wallis test
+
+The Kruskal-Wallis test is a nonparametric alternative to one-way ANOVA.
+
+```{r}
+kruskal.test(alternation ~ genotype_age, data = farkas)
+```
+
+The Kruskal-Wallis test compares ranks rather than group means. It can be useful when the data are strongly non-normal or contain outliers.
+
+However, it still assumes independent observations.
+
+# Writing up the result
+
+A short write-up might look like this:
+
+> We used one-way ANOVA to test whether alternation differed among genotype-age groups. The response variable was alternation, and the explanatory variable was the combined genotype-age group. The ANOVA tested whether at least one group mean differed from the others. Model assumptions were assessed using residual plots, a Q-Q plot, and Levene’s test for homogeneity of variance. If the overall ANOVA was significant, Tukey’s HSD was used for post-hoc pairwise comparisons.
+
+If the ANOVA result is significant:
+
+> The one-way ANOVA showed evidence that alternation differed among genotype-age groups, F(...) = ..., p = .... Tukey’s post-hoc test suggested that the main differences were between \[group\] and \[group\]. These results should be interpreted alongside the boxplot, which shows the spread and overlap of individual observations.
+
+If the ANOVA result is not significant:
+
+> The one-way ANOVA did not show strong evidence that alternation differed among genotype-age groups, F(...) = ..., p = .... The boxplot showed substantial overlap among groups, suggesting that any group differences were small relative to within-group variation.
+
+# Exercise 6: interpret one-way ANOVA
+
+Using the one-way ANOVA output:
+
+1.  What is the response variable?
+2.  What is the grouping variable?
+3.  How many groups are being compared?
+4.  What does the ANOVA p-value mean?
+5.  What does the ANOVA p-value not tell you?
+6.  Why might we need Tukey’s test afterward?
+7.  What assumptions should we check?
+8.  Based on the residual plots and Levene’s test, does ANOVA seem reasonable?
+9.  If assumptions were not reasonable, what alternative could you consider?
+
+# Optional challenge
+
+Compare these three approaches:
+
+```{r}
+summary(mod_oneway)
+
+oneway.test(alternation ~ genotype_age, data = farkas)
+
+kruskal.test(alternation ~ genotype_age, data = farkas)
+```
+
+Questions:
+
+1.  Do the three approaches give similar conclusions?
+2.  Which assumptions differ among the tests?
+3.  Which result would you report, and why?
