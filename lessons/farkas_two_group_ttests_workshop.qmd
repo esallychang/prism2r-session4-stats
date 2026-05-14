@@ -242,7 +242,7 @@ farkas_alt %>%
 Both standard deviation and standard error are often shown in biological papers, but they answer different questions.
 
 | Quantity | What it describes | Formula | Interpretation |
-|------------------|------------------|------------------|------------------|
+|----|----|----|----|
 | Standard deviation | Spread of individual observations | `sd(x)` | How variable are the animals within a group? |
 | Standard error | Uncertainty in the estimated mean | `sd(x) / sqrt(n)` | How precisely have we estimated the group mean? |
 
@@ -263,9 +263,9 @@ For this dataset:
 
 In notation:
 
-\[ H_0: \mu*{Control} =* \mu{AD} \]
+\[ H_0: \mu*{Control} =\* \mu{AD} \]
 
-\[ H_A: \mu*{Control}* \neq \mu{AD} \]
+\[ H_A: \mu*{Control}\* \neq \mu{AD} \]
 
 The t-test produces:
 
@@ -280,7 +280,7 @@ The t-test produces:
 There are two common types of t-tests for comparing two groups:
 
 | Test | Use when | Example |
-|------------------------|------------------------|------------------------|
+|----|----|----|
 | Independent two-sample t-test | The observations in one group are independent of observations in the other group | Different animals in Control and AD groups |
 | Paired t-test | Each observation in one group is matched to a specific observation in the other group | Before/after measurement from the same animal |
 
@@ -309,7 +309,7 @@ By default, R runs **Welch's two-sample t-test** for two independent groups.
 There are two common versions of the independent two-sample t-test:
 
 | Test | Assumes equal variances? | R code |
-|----------------------|----------------------------:|----------------------|
+|----|---:|----|
 | Welch's t-test | No | `t.test(y ~ group, data = df)` |
 | Student's t-test / pooled t-test | Yes | `t.test(y ~ group, data = df, var.equal = TRUE)` |
 
@@ -855,7 +855,7 @@ t.test(alternation ~ genotype, data = farkas)
 This section prepares students for later topics:
 
 | Later topic | Link to this section |
-|------------------------------------|------------------------------------|
+|----|----|
 | One-way ANOVA | Extends the two-group comparison to three or more groups |
 | Two-way ANOVA | Adds a second grouping variable, such as age or treatment |
 | Nonparametric tests | Provides alternatives when assumptions are questionable |

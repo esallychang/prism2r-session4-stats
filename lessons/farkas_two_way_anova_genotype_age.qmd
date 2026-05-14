@@ -1,0 +1,766 @@
+---
+title: "Two-way ANOVA Using the Farkas Dataset"
+subtitle: "Testing genotype, age, and their interaction"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+In this vignette, we will use the **Farkas Y-maze dataset** to introduce **two-way ANOVA**.
+
+The main research question is:
+
+> Does alternation depend on genotype, age, or the combination of genotype and age?
+
+This is a two-way ANOVA because we have:
+
+-   one continuous response variable;
+-   two categorical explanatory variables.
+
+In this example:
+
+| Role                   | Variable       |
+|------------------------|----------------|
+| Response variable      | `alternation`  |
+| Explanatory variable 1 | `genotype`     |
+| Explanatory variable 2 | `age`          |
+| Model                  | two-way ANOVA  |
+| Interaction term       | `genotype:age` |
+
+The interaction term asks:
+
+> Does the effect of genotype depend on age?
+
+This is often the most biologically interesting part of a two-way ANOVA.
+
+# Learning objectives
+
+By the end of this lesson, you should be able to:
+
+-   explain when a two-way ANOVA is appropriate;
+-   distinguish between main effects and interaction effects;
+-   write a two-way ANOVA formula in R;
+-   run a two-way ANOVA using `aov()` and `lm()`;
+-   visualise group means and interactions;
+-   interpret the ANOVA table;
+-   check basic model assumptions;
+-   explain what to do if assumptions are questionable;
+-   write a short results paragraph for a two-way ANOVA.
+
+# Setup
+
+Load the required packages.
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+library(car)
+```
+
+If needed, install the packages first.
+
+```{r, eval=FALSE}
+install.packages("tidyverse")
+install.packages("readxl")
+install.packages("janitor")
+install.packages("car")
+```
+
+# Read and prepare the Farkas data
+
+The Farkas workbook has two title rows before the actual column names, so we use `skip = 2`.
+
+```{r}
+farkas_raw <- read_excel("Data_Farkas.xlsx", skip = 2)
+
+farkas <- farkas_raw %>%
+  clean_names()
+
+glimpse(farkas)
+```
+
+Clean the categorical variables.
+
+```{r}
+farkas <- farkas %>%
+  mutate(
+    genotype = str_to_title(genotype),
+    genotype = factor(genotype),
+    age = factor(age),
+    sex = factor(sex),
+    seria = factor(seria)
+  )
+
+farkas %>% count(genotype)
+farkas %>% count(age)
+```
+
+## Check for missing values
+
+```{r}
+farkas %>%
+  summarise(
+    missing_alternation = sum(is.na(alternation)),
+    missing_genotype = sum(is.na(genotype)),
+    missing_age = sum(is.na(age))
+  )
+```
+
+For the two-way ANOVA, rows with missing values in `alternation`, `genotype`, or `age` will not be used.
+
+# What is a two-way ANOVA?
+
+A two-way ANOVA is used when we want to test whether a continuous response variable differs according to **two categorical explanatory variables**.
+
+In this example, the response is:
+
+```{r, eval=FALSE}
+alternation
+```
+
+and the two explanatory variables are:
+
+```{r, eval=FALSE}
+genotype
+age
+```
+
+So we are asking whether alternation differs by:
+
+1.  genotype;
+2.  age;
+3.  the combination of genotype and age.
+
+# Main effects and interactions
+
+Two-way ANOVA can test three kinds of effects.
+
+## Main effect of genotype
+
+The main effect of genotype asks:
+
+> Averaging across age groups, do genotypes differ in alternation?
+
+In other words, it asks whether one genotype tends to have higher or lower alternation overall.
+
+## Main effect of age
+
+The main effect of age asks:
+
+> Averaging across genotypes, do age groups differ in alternation?
+
+In other words, it asks whether alternation tends to differ by age overall.
+
+## Interaction between genotype and age
+
+The interaction asks:
+
+> Does the genotype effect depend on age?
+
+Or equivalently:
+
+> Does the age effect depend on genotype?
+
+This is important because sometimes the effect of one factor is not the same at every level of the other factor.
+
+For example:
+
+-   genotype may matter in older animals but not younger animals;
+-   age may matter in AD animals but not controls;
+-   the direction of the genotype effect may even reverse between age groups.
+
+# Why interactions matter
+
+Suppose we compare two genotypes across two age groups.
+
+If there is **no interaction**, the genotype difference is roughly similar at each age.
+
+If there **is an interaction**, the genotype difference changes depending on age.
+
+For example:
+
+| Pattern | Interpretation |
+|----|----|
+| Control and AD differ similarly at both ages | Main effect of genotype, little interaction |
+| Both genotypes change similarly with age | Main effect of age, little interaction |
+| AD changes with age but Control does not | Genotype × age interaction |
+| Genotype difference appears only in one age group | Genotype × age interaction |
+| Genotype difference reverses between ages | Strong interaction |
+
+A significant interaction often means we need to be careful when interpreting the main effects.
+
+# Summarise the data
+
+Before running the ANOVA, summarise alternation by genotype and age.
+
+```{r}
+farkas_summary <- farkas %>%
+  group_by(genotype, age) %>%
+  summarise(
+    n = sum(!is.na(alternation)),
+    mean_alternation = mean(alternation, na.rm = TRUE),
+    sd_alternation = sd(alternation, na.rm = TRUE),
+    se_alternation = sd_alternation / sqrt(n),
+    .groups = "drop"
+  )
+
+farkas_summary
+```
+
+## What this code does
+
+-   `group_by(genotype, age)` creates one group for each genotype-age combination.
+-   `n` counts the number of non-missing alternation values in each group.
+-   `mean_alternation` calculates the mean alternation score for each group.
+-   `sd_alternation` describes the spread of individual values within each group.
+-   `se_alternation` describes uncertainty in the estimated mean.
+
+## Discussion prompt
+
+Look at the summary table.
+
+-   Are group sizes similar?
+-   Which genotype-age group has the highest mean alternation?
+-   Which genotype-age group has the lowest mean alternation?
+-   Are the standard deviations similar across groups?
+-   Does there appear to be a possible genotype effect, age effect, or interaction?
+
+# Plot the raw data
+
+Always plot the data before running a model.
+
+```{r}
+ggplot(farkas, aes(x = age, y = alternation, colour = genotype)) +
+  geom_boxplot(
+    aes(group = interaction(age, genotype)),
+    outlier.shape = NA,
+    position = position_dodge(width = 0.8)
+  ) +
+  geom_jitter(
+    position = position_jitterdodge(jitter.width = 0.1, dodge.width = 0.8),
+    alpha = 0.7,
+    size = 2
+  ) +
+  labs(
+    title = "Alternation by genotype and age",
+    x = "Age",
+    y = "Alternation",
+    colour = "Genotype"
+  ) +
+  theme_classic()
+```
+
+This plot shows the individual observations and the distribution of alternation scores within each genotype-age group.
+
+# Plot group means and standard errors
+
+For understanding two-way ANOVA, an interaction plot is especially useful.
+
+```{r}
+ggplot(farkas_summary, aes(x = age, y = mean_alternation, colour = genotype, group = genotype)) +
+  geom_point(size = 3) +
+  geom_line() +
+  geom_errorbar(
+    aes(
+      ymin = mean_alternation - se_alternation,
+      ymax = mean_alternation + se_alternation
+    ),
+    width = 0.1
+  ) +
+  labs(
+    title = "Interaction plot: genotype and age",
+    x = "Age",
+    y = "Mean alternation ± SE",
+    colour = "Genotype"
+  ) +
+  theme_classic()
+```
+
+## How to read an interaction plot
+
+Look at the lines.
+
+-   If the lines are roughly parallel, there may be little evidence of an interaction.
+-   If the lines cross or diverge/converge strongly, that suggests a possible interaction.
+-   If one line changes with age and the other does not, that also suggests an interaction.
+
+The plot does not replace the statistical test, but it helps us understand what the model is testing.
+
+# Run the two-way ANOVA with interaction
+
+The main model is:
+
+```{r}
+mod_2way <- aov(alternation ~ genotype * age, data = farkas)
+
+summary(mod_2way)
+```
+
+The formula:
+
+```{r, eval=FALSE}
+alternation ~ genotype * age
+```
+
+is shorthand for:
+
+```{r, eval=FALSE}
+alternation ~ genotype + age + genotype:age
+```
+
+This model includes:
+
+-   the main effect of genotype;
+-   the main effect of age;
+-   the genotype-by-age interaction.
+
+# Understanding the ANOVA table
+
+The ANOVA output usually has rows for:
+
+| Row            | Meaning                              |
+|----------------|--------------------------------------|
+| `genotype`     | Main effect of genotype              |
+| `age`          | Main effect of age                   |
+| `genotype:age` | Interaction between genotype and age |
+| `Residuals`    | Variation not explained by the model |
+
+The p-value for each row answers a different question.
+
+## Genotype p-value
+
+The genotype p-value asks:
+
+> Is there evidence that alternation differs between genotypes, averaged across age groups?
+
+## Age p-value
+
+The age p-value asks:
+
+> Is there evidence that alternation differs between age groups, averaged across genotypes?
+
+## Interaction p-value
+
+The interaction p-value asks:
+
+> Is there evidence that the genotype effect differs by age?
+
+Or:
+
+> Is there evidence that the age effect differs by genotype?
+
+# Interpreting interactions first
+
+When a model includes an interaction, it is often best to look at the interaction term first.
+
+If the interaction is important, the main effects may be harder to interpret on their own.
+
+For example, if genotype only affects alternation in older animals, then saying "there is an overall genotype effect" may be too simplistic.
+
+A useful interpretation order is:
+
+1.  Look at the interaction plot.
+2.  Look at the interaction p-value.
+3.  If there is little evidence of interaction, interpret main effects more directly.
+4.  If there is evidence of interaction, interpret genotype differences within age groups or age differences within genotypes.
+
+# Run the same model with `lm()`
+
+Two-way ANOVA can also be run as a linear model.
+
+```{r}
+mod_2way_lm <- lm(alternation ~ genotype * age, data = farkas)
+
+anova(mod_2way_lm)
+summary(mod_2way_lm)
+```
+
+The `anova()` output gives the ANOVA table.
+
+The `summary()` output gives model coefficients.
+
+For many beginners, the ANOVA table is easier to interpret first. The linear model summary is useful later because it helps connect ANOVA to regression and more general modelling.
+
+# Type I, II, and III sums of squares
+
+In simple balanced designs, the default ANOVA table from `aov()` is often straightforward.
+
+However, if group sizes are unequal, sums of squares can become more complicated.
+
+R's default `aov()` and `anova(lm_model)` use **Type I sums of squares**, where terms are tested sequentially in the order they appear in the model.
+
+That means:
+
+```{r, eval=FALSE}
+aov(alternation ~ genotype + age + genotype:age, data = farkas)
+```
+
+tests `genotype` before `age`, while:
+
+```{r, eval=FALSE}
+aov(alternation ~ age + genotype + genotype:age, data = farkas)
+```
+
+tests `age` before `genotype`.
+
+In balanced designs, this often does not matter much. In unbalanced designs, it can matter.
+
+For teaching purposes, we will focus on the standard ANOVA output, but it is useful to know that more advanced analyses may use Type II or Type III ANOVA tables.
+
+## Optional: Type II ANOVA using `car::Anova()`
+
+The `car` package provides an `Anova()` function that can produce Type II or Type III ANOVA tables.
+
+```{r}
+car::Anova(mod_2way_lm, type = 2)
+```
+
+Type II ANOVA is often useful when there are unequal group sizes and no strong reason to prioritise one main effect over another.
+
+## Teaching caution
+
+Do not worry too much about Type I/II/III sums of squares in an introductory workshop. The main goal is to understand the research question, the model formula, and the meaning of main effects and interactions.
+
+# Assumptions of two-way ANOVA
+
+Two-way ANOVA has similar assumptions to one-way ANOVA.
+
+## Assumption 1: independent observations
+
+Each observation should be independent.
+
+For the Farkas dataset, this means each animal's alternation score should be independent of the others.
+
+Potential problems might include:
+
+-   repeated measurements from the same animal;
+-   multiple animals from the same cage or litter treated as fully independent;
+-   strong batch effects not represented in the model.
+
+This assumption depends on the experimental design. It cannot be fully checked from the data alone.
+
+## Assumption 2: continuous response variable
+
+The response variable should be numeric and approximately continuous.
+
+Here, `alternation` is numeric, so this assumption is reasonable.
+
+## Assumption 3: residuals are approximately normally distributed
+
+For ANOVA, we check the residuals from the model.
+
+```{r}
+resid_2way <- residuals(mod_2way)
+```
+
+### Histogram of residuals
+
+```{r}
+hist(
+  resid_2way,
+  main = "Histogram of two-way ANOVA residuals",
+  xlab = "Residuals"
+)
+```
+
+### Q-Q plot of residuals
+
+```{r}
+qqnorm(resid_2way)
+qqline(resid_2way)
+```
+
+### Shapiro-Wilk test of residuals
+
+```{r}
+shapiro.test(resid_2way)
+```
+
+## How to interpret residual normality checks
+
+The residuals do not need to be perfectly normal.
+
+Instead, ask:
+
+-   Are there strong departures from normality?
+-   Are there extreme outliers?
+-   Does the Q-Q plot show major curvature?
+-   Is the sample size large enough that mild deviations are less concerning?
+
+The Shapiro-Wilk test should not be used as an automatic rule.
+
+# Assumption 4: similar variances across groups
+
+ANOVA assumes that the spread of values is roughly similar across groups.
+
+Here, the relevant groups are the genotype-age combinations.
+
+## Visual check
+
+```{r}
+ggplot(farkas, aes(x = interaction(genotype, age), y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Checking spread across genotype-age groups",
+    x = "Genotype-age group",
+    y = "Alternation"
+  ) +
+  theme_classic()
+```
+
+## Levene's test
+
+Use Levene's test to check whether group variances are similar.
+
+```{r}
+leveneTest(alternation ~ genotype * age, data = farkas)
+```
+
+The null hypothesis of Levene's test is:
+
+> The variances are equal across groups.
+
+A small p-value suggests evidence that variances differ across groups.
+
+However, like all assumption checks, Levene's test should be interpreted alongside the plot and the sample sizes.
+
+# Assumption 5: no extreme influential observations
+
+Outliers can affect ANOVA results, especially with small sample sizes.
+
+We can inspect diagnostic plots from the equivalent `lm()` model.
+
+```{r}
+par(mfrow = c(2, 2))
+plot(mod_2way_lm)
+par(mfrow = c(1, 1))
+```
+
+These plots can help assess:
+
+-   residual patterns;
+-   unequal spread;
+-   non-normality;
+-   influential observations.
+
+# What if assumptions are questionable?
+
+If assumptions look questionable, possible options include:
+
+-   check for data entry errors;
+-   consider whether a transformation is appropriate;
+-   use a nonparametric or rank-based approach for simpler questions;
+-   analyse subsets or planned comparisons carefully;
+-   use a more advanced model if observations are not independent;
+-   consult a statistician for complex designs.
+
+For this dataset, if the main concern is unequal variance, you might avoid over-interpreting borderline p-values and focus on visualisation, effect sizes, and confidence intervals.
+
+# Follow-up comparisons
+
+If the interaction is important, we may want to compare genotypes within each age group.
+
+One simple exploratory approach is to run t-tests within each age group.
+
+```{r}
+farkas %>%
+  group_by(age) %>%
+  summarise(
+    p_value = t.test(alternation ~ genotype)$p.value,
+    .groups = "drop"
+  )
+```
+
+## Important caution
+
+These are multiple tests, so they should be interpreted carefully.
+
+If you run multiple follow-up tests, you should consider p-value adjustment.
+
+```{r}
+farkas %>%
+  group_by(age) %>%
+  summarise(
+    p_value = t.test(alternation ~ genotype)$p.value,
+    .groups = "drop"
+  ) %>%
+  mutate(
+    p_adjusted = p.adjust(p_value, method = "BH")
+  )
+```
+
+This is a useful teaching example, but for more formal follow-up testing, specialised packages such as `emmeans` are often better.
+
+# Optional extension: estimated marginal means
+
+The `emmeans` package is commonly used for follow-up comparisons after models with interactions.
+
+```{r, eval=FALSE}
+install.packages("emmeans")
+```
+
+```{r}
+library(emmeans)
+```
+
+Compare genotypes within each age group:
+
+```{r}
+emmeans(mod_2way_lm, pairwise ~ genotype | age)
+```
+
+Compare age groups within each genotype:
+
+```{r}
+emmeans(mod_2way_lm, pairwise ~ age | genotype)
+```
+
+## Teaching note
+
+`emmeans` is a powerful package for post-hoc comparisons and estimated marginal means. It is especially useful for models with interactions, but it may be more than beginners need in a first ANOVA workshop.
+
+# Visualising the model result
+
+A simple interaction plot is often the clearest way to communicate a two-way ANOVA.
+
+```{r}
+ggplot(farkas_summary, aes(x = age, y = mean_alternation, colour = genotype, group = genotype)) +
+  geom_point(size = 3) +
+  geom_line() +
+  geom_errorbar(
+    aes(
+      ymin = mean_alternation - se_alternation,
+      ymax = mean_alternation + se_alternation
+    ),
+    width = 0.1
+  ) +
+  labs(
+    title = "Two-way ANOVA: genotype, age, and alternation",
+    subtitle = "Means ± SE shown for each genotype-age group",
+    x = "Age",
+    y = "Mean alternation ± SE",
+    colour = "Genotype"
+  ) +
+  theme_classic()
+```
+
+# Writing up the result
+
+A basic write-up should include:
+
+-   the response variable;
+-   the explanatory variables;
+-   whether the model included an interaction;
+-   which effects were supported by the ANOVA;
+-   how assumptions were checked;
+-   how the result should be interpreted biologically.
+
+## Template
+
+> We used a two-way ANOVA to test whether alternation differed by genotype, age, and their interaction. The response variable was alternation, and the explanatory variables were genotype and age. The model included the interaction term `genotype:age` to test whether the genotype effect differed across age groups. Model assumptions were assessed using residual plots, a Q-Q plot, and Levene's test for homogeneity of variance.
+
+## If the interaction is significant or suggestive
+
+> The interaction between genotype and age suggested that the effect of genotype on alternation depended on age, F(...) = ..., p = .... Therefore, genotype differences should be interpreted separately within each age group rather than only as an overall genotype effect.
+
+## If the interaction is not significant
+
+> There was no strong evidence for a genotype-by-age interaction, F(...) = ..., p = .... This suggests that the genotype effect was not clearly different across age groups. We therefore interpreted the main effects of genotype and age more directly.
+
+## If a main effect is significant
+
+> There was evidence of a main effect of genotype, indicating that alternation differed between genotypes when averaged across age groups, F(...) = ..., p = ....
+
+or:
+
+> There was evidence of a main effect of age, indicating that alternation differed between age groups when averaged across genotypes, F(...) = ..., p = ....
+
+# Student exercise 1: identify the model components
+
+For the model:
+
+```{r, eval=FALSE}
+aov(alternation ~ genotype * age, data = farkas)
+```
+
+Answer the following:
+
+1.  What is the response variable?
+2.  What are the explanatory variables?
+3.  What are the main effects?
+4.  What is the interaction term?
+5.  What biological question does the interaction test?
+
+# Student exercise 2: interpret the interaction plot
+
+Use the interaction plot to answer:
+
+1.  Are the genotype lines roughly parallel?
+2.  Do the lines cross, diverge, or converge?
+3.  Does the genotype difference look similar at each age?
+4.  Does the plot suggest a possible interaction?
+5.  Does the ANOVA interaction p-value agree with your visual interpretation?
+
+# Student exercise 3: check assumptions
+
+Using the model object `mod_2way`, check:
+
+1.  residual normality using a histogram;
+2.  residual normality using a Q-Q plot;
+3.  residual normality using Shapiro-Wilk;
+4.  homogeneity of variance using a boxplot;
+5.  homogeneity of variance using Levene's test.
+
+Starter code:
+
+```{r, eval=FALSE}
+resid_2way <- residuals(mod_2way)
+
+hist(resid_2way)
+
+qqnorm(resid_2way)
+qqline(resid_2way)
+
+shapiro.test(resid_2way)
+
+leveneTest(alternation ~ genotype * age, data = farkas)
+```
+
+# Student exercise 4: write a results paragraph
+
+Write 4–6 sentences describing the analysis.
+
+Include:
+
+-   what test was used;
+-   what the response variable was;
+-   what the explanatory variables were;
+-   whether there was evidence of an interaction;
+-   whether there were main effects;
+-   how assumptions were checked;
+-   one sentence of biological interpretation.
+
+# Key takeaways
+
+-   Two-way ANOVA is used when we have one continuous response and two categorical explanatory variables.
+-   The model `genotype * age` includes genotype, age, and their interaction.
+-   Main effects describe overall differences averaged across the other factor.
+-   Interactions ask whether the effect of one factor depends on the other factor.
+-   Interpret the interaction before focusing on main effects.
+-   Always plot the data before and after fitting the model.
+-   Check residual normality and homogeneity of variance.
+-   If follow-up comparisons are needed, be mindful of multiple testing.

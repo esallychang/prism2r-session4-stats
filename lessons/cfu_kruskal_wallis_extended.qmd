@@ -1,0 +1,939 @@
+---
+title: "Kruskal-Wallis Test Using the CFU Dataset"
+subtitle: "Extended workshop vignette"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+In this vignette, we will use the **Simoes CFU dataset** to introduce the **Kruskal-Wallis test**.
+
+The Kruskal-Wallis test is a nonparametric alternative to one-way ANOVA. It is useful when we want to compare a numeric response across multiple independent groups, but the assumptions of one-way ANOVA may not be reasonable.
+
+In this example, we will ask questions such as:
+
+> At a single time point, does bacterial load differ among genotypes?
+
+The CFU dataset is a useful teaching example because bacterial count data are often:
+
+-   skewed;
+-   measured over several orders of magnitude;
+-   affected by outliers;
+-   easier to visualise after log transformation;
+-   not always ideal for standard parametric tests on the raw scale.
+
+# Learning objectives
+
+By the end of this lesson, you should be able to:
+
+-   explain when a Kruskal-Wallis test is useful;
+-   describe how Kruskal-Wallis differs from one-way ANOVA;
+-   identify the response and grouping variables for a Kruskal-Wallis test;
+-   inspect raw and log-transformed CFU data;
+-   run a Kruskal-Wallis test in R;
+-   interpret the Kruskal-Wallis output;
+-   run pairwise Wilcoxon tests after Kruskal-Wallis;
+-   explain why p-value adjustment is needed for multiple comparisons;
+-   visualise group differences alongside nonparametric test results;
+-   recognise limitations of simple nonparametric tests for repeated or blocked data.
+
+# Dataset for this vignette
+
+The dataset file is:
+
+```{r, eval=FALSE}
+CFU_SA_Simoes.xls
+```
+
+The expected columns are:
+
+| Column        | Meaning                           |
+|---------------|-----------------------------------|
+| `Repeat`      | experimental repeat or batch      |
+| `Genotype`    | genotype or experimental group    |
+| `Hours`       | time point                        |
+| `BactN`       | raw bacterial count               |
+| `BactN_log10` | log10-transformed bacterial count |
+
+After cleaning column names with `janitor::clean_names()`, these should become:
+
+| Original name | Cleaned name   |
+|---------------|----------------|
+| `Repeat`      | `repeat`       |
+| `Genotype`    | `genotype`     |
+| `Hours`       | `hours`        |
+| `BactN`       | `bact_n`       |
+| `BactN_log10` | `bact_n_log10` |
+
+# Setup
+
+Load the packages.
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+```
+
+We will also use `ggpubr` later for optional plot annotations.
+
+```{r, eval=FALSE}
+install.packages("ggpubr")
+```
+
+```{r}
+library(ggpubr)
+```
+
+# Read and prepare the CFU data
+
+Read the Excel file.
+
+```{r}
+cfu_raw <- read_excel("CFU_SA_Simoes.xls", sheet = 1)
+
+cfu_raw
+```
+
+Clean the column names.
+
+```{r}
+cfu <- cfu_raw %>%
+  clean_names()
+
+glimpse(cfu)
+```
+
+Convert grouping variables to factors.
+
+```{r}
+cfu <- cfu %>%
+  mutate(
+    repeat = factor(repeat),
+    genotype = factor(genotype),
+    hours = factor(hours)
+  )
+
+glimpse(cfu)
+```
+
+Check the number of observations in each genotype and time point.
+
+```{r}
+cfu %>%
+  count(genotype, hours)
+```
+
+## Teaching note
+
+The `repeat` column may represent experimental repeat, batch, plate, or another grouping structure. That matters because Kruskal-Wallis assumes independent observations.
+
+For this introductory lesson, we will use the data to learn the mechanics and interpretation of Kruskal-Wallis. For a full analysis, we should think carefully about whether observations from the same repeat are independent.
+
+# Why use CFU data for nonparametric tests?
+
+CFU data are biological count data. Raw counts often have properties that make standard tests challenging:
+
+-   values cannot go below zero;
+-   some observations may be much larger than others;
+-   the distribution may be right-skewed;
+-   variability may increase as the mean increases;
+-   differences may be multiplicative rather than additive.
+
+Because of this, it is common to inspect both the raw counts and a transformed version, such as log10 counts.
+
+# Inspect raw CFU counts
+
+Start with a histogram of the raw bacterial counts.
+
+```{r}
+ggplot(cfu, aes(x = bact_n)) +
+  geom_histogram(bins = 20) +
+  labs(
+    title = "Distribution of raw bacterial counts",
+    x = "Raw bacterial count",
+    y = "Number of observations"
+  ) +
+  theme_classic()
+```
+
+Plot raw bacterial counts by genotype and time point.
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "Raw bacterial counts by genotype and time",
+    x = "Genotype",
+    y = "Raw bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Discussion prompt
+
+Look at the raw count plots.
+
+-   Are the values symmetric or skewed?
+-   Are there possible outliers?
+-   Is it easy to see differences among groups?
+-   Does one very large value dominate the y-axis?
+
+# Inspect log10-transformed CFU counts
+
+Now inspect the log10-transformed counts.
+
+```{r}
+ggplot(cfu, aes(x = bact_n_log10)) +
+  geom_histogram(bins = 20) +
+  labs(
+    title = "Distribution of log10 bacterial counts",
+    x = "log10 bacterial count",
+    y = "Number of observations"
+  ) +
+  theme_classic()
+```
+
+Plot log10 counts by genotype and time point.
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "log10 bacterial counts by genotype and time",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Discussion prompt
+
+Compare the raw and log10 plots.
+
+-   Which scale is easier to interpret?
+-   Does log transformation reduce skew?
+-   Are group differences easier to see on the log scale?
+-   Would you analyse raw counts, log counts, or both?
+
+# What is the Kruskal-Wallis test?
+
+The Kruskal-Wallis test is a nonparametric test used to compare a numeric response across two or more independent groups.
+
+It is often described as a nonparametric alternative to one-way ANOVA.
+
+A one-way ANOVA compares group means. Kruskal-Wallis uses ranks.
+
+Instead of asking:
+
+> Are the group means different?
+
+Kruskal-Wallis asks whether the observations in one group tend to have higher or lower ranks than observations in the other groups.
+
+# When is Kruskal-Wallis useful?
+
+Kruskal-Wallis can be useful when:
+
+-   the response variable is strongly skewed;
+-   there are outliers;
+-   sample sizes are small;
+-   the response is ordinal or rank-like;
+-   the assumptions of one-way ANOVA are questionable;
+-   a transformation does not make the data suitable for ANOVA.
+
+However, Kruskal-Wallis is **not assumption-free**.
+
+# Assumptions of Kruskal-Wallis
+
+The Kruskal-Wallis test assumes:
+
+1.  **Independent observations**\
+    Each observation should be independent of the others.
+
+2.  **One categorical grouping variable**\
+    The grouping variable should divide observations into two or more groups.
+
+3.  **Numeric or ordinal response variable**\
+    The response should be something that can be ranked.
+
+4.  **Similar distribution shapes if interpreting as a median shift**\
+    If the groups have similarly shaped distributions, Kruskal-Wallis can be interpreted as testing whether groups tend to have different central locations. If distributions have very different shapes, interpretation becomes more about differences in rank distributions.
+
+## Important caution
+
+Kruskal-Wallis is not appropriate for paired or repeated-measures data unless the data are handled in a way that accounts for that structure.
+
+For example, if the same sample is measured repeatedly over time, then the observations are not independent. In that case, a repeated-measures or mixed-model approach may be more appropriate.
+
+# Choose one time point
+
+Because this dataset includes time points, we will begin by analysing one time point at a time.
+
+This keeps the example focused on one grouping variable:
+
+```{r, eval=FALSE}
+bact_n_log10 ~ genotype
+```
+
+First, check the available time points.
+
+```{r}
+levels(cfu$hours)
+```
+
+Choose the first time point for the example.
+
+```{r}
+cfu_one_time <- cfu %>%
+  filter(hours == levels(hours)[1])
+
+cfu_one_time %>%
+  count(genotype)
+```
+
+## Teaching note
+
+The exact first time point will depend on how R orders the `hours` factor. You can also choose a specific time point manually, for example:
+
+```{r, eval=FALSE}
+cfu_one_time <- cfu %>%
+  filter(hours == "8")
+```
+
+Use whatever time point makes sense for the dataset.
+
+# Plot the selected time point
+
+Plot log10 bacterial counts by genotype for the selected time point.
+
+```{r}
+ggplot(cfu_one_time, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  labs(
+    title = "log10 bacterial counts at one time point",
+    subtitle = paste("Hours =", unique(cfu_one_time$hours)),
+    x = "Genotype",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Discussion prompt
+
+Before running the test, inspect the plot.
+
+-   How many genotype groups are present?
+-   Do the groups appear to differ?
+-   Are there outliers?
+-   Do groups have similar spread?
+-   Are sample sizes similar?
+
+# Run the Kruskal-Wallis test
+
+The R function is `kruskal.test()`.
+
+```{r}
+kw_result <- kruskal.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+
+kw_result
+```
+
+The formula:
+
+```{r, eval=FALSE}
+bact_n_log10 ~ genotype
+```
+
+means:
+
+> Compare log10 bacterial counts across genotype groups.
+
+The response variable is on the left side of `~`.
+
+The grouping variable is on the right side of `~`.
+
+# Understanding the output
+
+The Kruskal-Wallis output includes:
+
+| Output                       | Meaning                              |
+|------------------------------|--------------------------------------|
+| `Kruskal-Wallis chi-squared` | test statistic                       |
+| `df`                         | degrees of freedom                   |
+| `p-value`                    | evidence against the null hypothesis |
+
+The null hypothesis is:
+
+> The groups come from the same distribution, or more informally, the groups have similar rank distributions.
+
+A small p-value suggests that at least one group tends to have higher or lower values than another group.
+
+# What Kruskal-Wallis does not tell us
+
+The Kruskal-Wallis test does **not** tell us:
+
+-   which specific groups differ;
+-   the size of the difference;
+-   whether differences are biologically important;
+-   whether the data are independent;
+-   whether time or repeat structure matters.
+
+If Kruskal-Wallis suggests a difference among groups, we need follow-up pairwise tests to ask which groups differ.
+
+# Compare to one-way ANOVA
+
+For comparison, run a one-way ANOVA on the same log10-transformed response.
+
+```{r}
+mod_cfu_oneway <- aov(bact_n_log10 ~ genotype, data = cfu_one_time)
+
+summary(mod_cfu_oneway)
+```
+
+## Compare the questions
+
+| Test | What it compares |
+|----|----|
+| One-way ANOVA | Group means |
+| Kruskal-Wallis | Rank distributions / tendency for values to be higher or lower |
+
+These tests may give similar conclusions, but they are not identical.
+
+## Discussion prompt
+
+Compare the ANOVA and Kruskal-Wallis results.
+
+-   Are the p-values similar?
+-   Does the broad conclusion match?
+-   Which test better matches the data and question?
+-   Does the plot help explain any differences?
+
+# Pairwise Wilcoxon tests after Kruskal-Wallis
+
+If the Kruskal-Wallis test suggests differences among groups, we may want to compare pairs of groups.
+
+Use `pairwise.wilcox.test()`.
+
+```{r}
+pairwise.wilcox.test(
+  x = cfu_one_time$bact_n_log10,
+  g = cfu_one_time$genotype,
+  p.adjust.method = "BH"
+)
+```
+
+## What this code does
+
+-   `x = cfu_one_time$bact_n_log10` gives the numeric response variable.
+-   `g = cfu_one_time$genotype` gives the group labels.
+-   `p.adjust.method = "BH"` applies Benjamini-Hochberg p-value adjustment.
+
+# Why adjust p-values?
+
+If we compare many pairs of groups, we run multiple tests.
+
+Every hypothesis test has some chance of a false positive. As the number of tests increases, the chance of at least one false positive also increases.
+
+P-value adjustment methods help reduce this problem.
+
+Common methods include:
+
+| Method | Description |
+|----|----|
+| `"bonferroni"` | Very conservative; controls family-wise error rate |
+| `"holm"` | Less conservative than Bonferroni; controls family-wise error rate |
+| `"BH"` | Benjamini-Hochberg; controls false discovery rate |
+
+For exploratory biological data, `"BH"` is often used, but the method should be chosen based on the context.
+
+# Pairwise tests with all adjustment methods
+
+Compare several adjustment methods.
+
+```{r}
+pairwise.wilcox.test(
+  x = cfu_one_time$bact_n_log10,
+  g = cfu_one_time$genotype,
+  p.adjust.method = "bonferroni"
+)
+
+pairwise.wilcox.test(
+  x = cfu_one_time$bact_n_log10,
+  g = cfu_one_time$genotype,
+  p.adjust.method = "holm"
+)
+
+pairwise.wilcox.test(
+  x = cfu_one_time$bact_n_log10,
+  g = cfu_one_time$genotype,
+  p.adjust.method = "BH"
+)
+```
+
+## Discussion prompt
+
+-   Do the adjusted p-values differ across methods?
+-   Which method is most conservative?
+-   Does the interpretation change depending on the correction method?
+
+# Add Kruskal-Wallis result to a plot
+
+The `ggpubr` package can add a Kruskal-Wallis p-value to a plot.
+
+```{r}
+ggplot(cfu_one_time, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_compare_means(
+    method = "kruskal.test",
+    label = "p.format"
+  ) +
+  labs(
+    title = "Kruskal-Wallis test of log10 bacterial counts",
+    subtitle = paste("Hours =", unique(cfu_one_time$hours)),
+    x = "Genotype",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Teaching note
+
+Adding a p-value to a plot can be useful, but it should not replace interpretation.
+
+Students should still describe:
+
+-   direction of differences;
+-   spread and overlap of groups;
+-   sample size;
+-   whether the test matches the design;
+-   whether the difference is biologically meaningful.
+
+# Add pairwise Wilcoxon comparisons to a plot
+
+First, define comparisons manually.
+
+```{r}
+levels(cfu_one_time$genotype)
+```
+
+Edit these comparisons so they match your actual genotype labels.
+
+```{r}
+my_comparisons <- combn(levels(cfu_one_time$genotype), 2, simplify = FALSE)
+
+my_comparisons
+```
+
+Add pairwise Wilcoxon comparisons.
+
+```{r}
+ggplot(cfu_one_time, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_compare_means(
+    method = "kruskal.test",
+    label.y = max(cfu_one_time$bact_n_log10, na.rm = TRUE) * 1.15
+  ) +
+  stat_compare_means(
+    comparisons = my_comparisons,
+    method = "wilcox.test",
+    label = "p.format"
+  ) +
+  labs(
+    title = "Pairwise Wilcoxon tests after Kruskal-Wallis",
+    subtitle = paste("Hours =", unique(cfu_one_time$hours)),
+    x = "Genotype",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Important caution
+
+The pairwise p-values shown by `stat_compare_means()` may not use the same adjustment method you intend unless specified.
+
+For more control, it is often better to calculate pairwise tests separately and then add selected adjusted p-values manually.
+
+# Manually prepare pairwise Wilcoxon results
+
+The base R `pairwise.wilcox.test()` output is not always easy to use for plotting. For teaching, it can be simpler to show the table and then choose comparisons to report in text.
+
+If you want a tidy table, one option is to use the `rstatix` package.
+
+```{r, eval=FALSE}
+install.packages("rstatix")
+```
+
+```{r}
+library(rstatix)
+```
+
+Run pairwise Wilcoxon tests and adjust p-values.
+
+```{r}
+pairwise_results <- cfu_one_time %>%
+  pairwise_wilcox_test(
+    bact_n_log10 ~ genotype,
+    p.adjust.method = "BH"
+  )
+
+pairwise_results
+```
+
+The output includes:
+
+| Column         | Meaning                                      |
+|----------------|----------------------------------------------|
+| `group1`       | first group in comparison                    |
+| `group2`       | second group in comparison                   |
+| `p`            | raw p-value                                  |
+| `p.adj`        | adjusted p-value                             |
+| `p.adj.signif` | significance label based on adjusted p-value |
+
+# Add adjusted pairwise p-values manually
+
+Use `stat_pvalue_manual()` to add adjusted pairwise p-values from `rstatix`.
+
+First, add y-axis positions.
+
+```{r}
+pairwise_results <- pairwise_results %>%
+  add_xy_position(x = "genotype")
+
+pairwise_results
+```
+
+Now plot.
+
+```{r}
+ggplot(cfu_one_time, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_pvalue_manual(
+    pairwise_results,
+    label = "p.adj",
+    tip.length = 0.01
+  ) +
+  labs(
+    title = "Adjusted pairwise Wilcoxon p-values",
+    subtitle = paste("Hours =", unique(cfu_one_time$hours)),
+    x = "Genotype",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Alternative: show significance labels
+
+```{r}
+ggplot(cfu_one_time, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_pvalue_manual(
+    pairwise_results,
+    label = "p.adj.signif",
+    tip.length = 0.01
+  ) +
+  labs(
+    title = "Adjusted pairwise Wilcoxon significance labels",
+    subtitle = paste("Hours =", unique(cfu_one_time$hours)),
+    x = "Genotype",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+# Run Kruskal-Wallis separately for each time point
+
+Often students will want to test whether genotypes differ at each time point.
+
+We can run a Kruskal-Wallis test separately for each value of `hours`.
+
+```{r}
+kw_by_time <- cfu %>%
+  group_by(hours) %>%
+  kruskal_test(bact_n_log10 ~ genotype)
+
+kw_by_time
+```
+
+Now adjust the p-values across time points.
+
+```{r}
+kw_by_time <- kw_by_time %>%
+  adjust_pvalue(method = "BH")
+
+kw_by_time
+```
+
+## Important caution
+
+Running one test per time point means we are doing multiple tests.
+
+That is why we adjust p-values.
+
+Also, if the same repeats or samples are measured across time, separate Kruskal-Wallis tests do not account for the repeated structure.
+
+# Visualise all time points
+
+Plot the log10 bacterial counts across genotype and time.
+
+```{r}
+ggplot(cfu, aes(x = genotype, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  facet_wrap(~ hours) +
+  labs(
+    title = "log10 bacterial counts by genotype at each time point",
+    x = "Genotype",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+# Compare Kruskal-Wallis with a two-way ANOVA-style model
+
+Kruskal-Wallis is useful for comparing groups at one time point, but it does not model genotype and time together.
+
+A simple two-way ANOVA-style model on log10 counts is:
+
+```{r}
+mod_cfu_2way <- aov(bact_n_log10 ~ genotype * hours, data = cfu)
+
+summary(mod_cfu_2way)
+```
+
+This model asks:
+
+-   is there a genotype effect?
+-   is there a time effect?
+-   does the genotype effect depend on time?
+
+## Important teaching point
+
+Kruskal-Wallis and two-way ANOVA answer different questions.
+
+| Analysis | Question |
+|----|----|
+| Kruskal-Wallis at one time point | Do genotype groups differ at this time point? |
+| Kruskal-Wallis by time point | Do genotype groups differ within each time point? |
+| Two-way ANOVA-style model | Do genotype, time, and their interaction explain log10 bacterial count? |
+
+If time or repeat structure is central to the experiment, a more advanced model may eventually be needed.
+
+# Independence and the `repeat` column
+
+The CFU dataset includes a `repeat` column.
+
+Before reporting any test, ask:
+
+> What does `repeat` represent?
+
+Possible meanings include:
+
+-   independent biological repeat;
+-   technical repeat;
+-   experimental batch;
+-   plate;
+-   day of experiment;
+-   repeated measurement of the same sample.
+
+This matters because Kruskal-Wallis assumes independent observations.
+
+## Simple blocking example
+
+If `repeat` represents a batch or experimental repeat, one simple parametric approach is to include it in a model.
+
+```{r}
+mod_cfu_block <- aov(bact_n_log10 ~ genotype * hours + repeat, data = cfu)
+
+summary(mod_cfu_block)
+```
+
+This is not a replacement for a full mixed-effects model, but it introduces the idea that experimental structure matters.
+
+# How to report a Kruskal-Wallis result
+
+A short write-up might look like this:
+
+> At the selected time point, we compared log10 bacterial counts among genotypes using a Kruskal-Wallis test. This nonparametric test was used because bacterial count data can be skewed and may not meet the assumptions of one-way ANOVA. The Kruskal-Wallis test showed \[evidence/no evidence\] of differences among genotype groups, χ²(df = ...) = ..., p = ....
+
+If follow-up tests were used:
+
+> Pairwise Wilcoxon rank-sum tests with Benjamini-Hochberg correction were used for post-hoc comparisons. These suggested that \[group A\] differed from \[group B\], adjusted p = ....
+
+If no differences were found:
+
+> The Kruskal-Wallis test did not provide strong evidence that log10 bacterial counts differed among genotypes at this time point, χ²(df = ...) = ..., p = ....
+
+# Common mistakes
+
+## Mistake 1: Saying Kruskal-Wallis compares means
+
+Kruskal-Wallis does not directly compare means. It compares ranks.
+
+Better wording:
+
+> Kruskal-Wallis tests whether values in one group tend to be higher or lower than values in other groups.
+
+## Mistake 2: Running Kruskal-Wallis on repeated measurements
+
+If the same sample is measured repeatedly over time, observations are not independent.
+
+Better approach:
+
+> Consider a repeated-measures or mixed-effects model.
+
+## Mistake 3: Running many tests without p-value adjustment
+
+If you test each time point separately, adjust p-values.
+
+## Mistake 4: Reporting only the p-value
+
+Also report:
+
+-   the groups compared;
+-   the response variable;
+-   sample sizes;
+-   direction of difference;
+-   the plot;
+-   the biological interpretation.
+
+## Mistake 5: Using raw counts without inspecting scale
+
+For CFU data, always inspect both raw and log-transformed values.
+
+# Student exercise 1: inspect the data
+
+Using the CFU dataset:
+
+1.  Plot a histogram of `bact_n`.
+2.  Plot a histogram of `bact_n_log10`.
+3.  Make boxplots of raw CFU by genotype and time.
+4.  Make boxplots of log10 CFU by genotype and time.
+
+Questions:
+
+-   Which scale is easier to interpret?
+-   Does the log10 transformation reduce skew?
+-   Which scale would you use for plotting?
+
+# Student exercise 2: run Kruskal-Wallis at one time point
+
+Choose one time point.
+
+```{r, eval=FALSE}
+cfu_one_time <- cfu %>%
+  filter(hours == "YOUR_TIME_POINT")
+```
+
+Then run:
+
+```{r, eval=FALSE}
+kruskal.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+```
+
+Questions:
+
+1.  What is the response variable?
+2.  What is the grouping variable?
+3.  What is the null hypothesis?
+4.  What does the p-value suggest?
+5.  What does the test not tell you?
+
+# Student exercise 3: compare Kruskal-Wallis and ANOVA
+
+At the same time point, run:
+
+```{r, eval=FALSE}
+kruskal.test(bact_n_log10 ~ genotype, data = cfu_one_time)
+
+aov(bact_n_log10 ~ genotype, data = cfu_one_time) %>%
+  summary()
+```
+
+Questions:
+
+1.  Do the two tests give similar conclusions?
+2.  Which test compares means?
+3.  Which test compares ranks?
+4.  Which would you report and why?
+
+# Student exercise 4: pairwise comparisons
+
+After running Kruskal-Wallis, run pairwise Wilcoxon tests.
+
+```{r, eval=FALSE}
+pairwise.wilcox.test(
+  x = cfu_one_time$bact_n_log10,
+  g = cfu_one_time$genotype,
+  p.adjust.method = "BH"
+)
+```
+
+Questions:
+
+1.  Why do we adjust p-values?
+2.  Which comparisons have the smallest adjusted p-values?
+3.  Are the pairwise results consistent with the boxplot?
+
+# Student exercise 5: tests by time point
+
+Run Kruskal-Wallis separately at each time point.
+
+```{r, eval=FALSE}
+cfu %>%
+  group_by(hours) %>%
+  kruskal_test(bact_n_log10 ~ genotype) %>%
+  adjust_pvalue(method = "BH")
+```
+
+Questions:
+
+1.  At which time points is there strongest evidence of genotype differences?
+2.  Why is p-value adjustment needed here?
+3.  What limitation remains if observations across time are not independent?
+
+# Student exercise 6: write a results paragraph
+
+Write 4–6 sentences describing your analysis.
+
+Include:
+
+-   the response variable;
+-   the grouping variable;
+-   the time point analysed;
+-   why Kruskal-Wallis was considered;
+-   the test result;
+-   whether pairwise tests were used;
+-   one limitation of the analysis.
+
+# Key takeaways
+
+-   Kruskal-Wallis is a nonparametric alternative to one-way ANOVA.
+-   It compares ranks, not means.
+-   It is useful for skewed data, outliers, ordinal data, or questionable ANOVA assumptions.
+-   It still assumes independent observations.
+-   A significant Kruskal-Wallis test does not tell you which groups differ.
+-   Pairwise Wilcoxon tests can be used as follow-up tests.
+-   Multiple comparisons require adjusted p-values.
+-   For CFU data, always inspect raw and log-transformed values.
+-   For time-course or repeated data, simple Kruskal-Wallis tests may not be sufficient.

@@ -11,30 +11,33 @@ Quarto enables you to weave together content and executable code into a finished
 ```{r}
 alt_test <- alt_test %>%
   rename(
-    Animal_ID = `Animal ID`
-  ) %>%
-  mutate(
-    Genotype = str_to_title(Genotype),
-    Genotype = factor(Genotype),
-    Sex = factor(Sex),
-    Age = factor(Age),
-    Seria = factor(Seria)
-  )
+    animal_id = `Animal ID`)
 ```
 
 ```{r}
 # Fill in the rest of the command here
 
 alt_test_summary <- alt_test %>%
-  group_by(Genotype, Age) %>%
+  group_by(genotype, age) %>%
   summarise(
-    mean_alternation = mean(Alternation, na.rm = TRUE),
-    sd_alternation = sd(Alternation, na.rm = TRUE),
-    n = sum(!is.na(Alternation)),
+    mean_alternation = mean(alternation, na.rm = TRUE),
+    sd_alternation = sd(alternation, na.rm = TRUE),
+    n = sum(!is.na(alternation)),
     se_alternation = sd_alternation / sqrt(n),
     .groups = "drop"
   )
 
+```
+
+```{r}
+ggplot(alt_test, aes(x = genotype, y = alternation)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7) +
+  labs(
+    title = "Alternation by genotype",
+    x = "Genotype",
+    y = "Alternation"
+  )
 ```
 
 ```{r}
@@ -71,9 +74,14 @@ wilcox.test(bact_n_log10 ~ genotype, data = cfu_time2)
 t.test(bact_n_log10 ~ genotype, data = cfu_time2)
 ```
 
+::: callout-note
+## Exercise 6
+
+Using the same `group_by` strategy we used above, create a table that summarizes `mean`, `sd` and `se` Alternation for each `genotype_age` group that we just created.
+:::
+
 ```{r}
-farkas %>%
-  group_by(genotype_age) %>%
+alt_test_combined %>% group_by(genotype_age) %>%
   summarise(
     n = sum(!is.na(alternation)),
     mean_alternation = mean(alternation, na.rm = TRUE),

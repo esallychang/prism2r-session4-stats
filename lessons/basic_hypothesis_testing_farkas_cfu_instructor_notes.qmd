@@ -29,7 +29,7 @@ The student-facing document intentionally keeps explanations broad and prompts s
 The simplified workshop uses two datasets only:
 
 | Dataset | Role in workshop |
-|---|---|
+|----|----|
 | `Data_Farkas.xlsx` | Cleaner dataset for t-tests, ANOVA, correlation, and regression |
 | `CFU_SA_Simoes.xls` | Messier biological count dataset for skew, transformations, nonparametric tests, and independence concerns |
 
@@ -39,16 +39,16 @@ The aim is to avoid overloading students with time-course reshaping, AUC, and re
 
 For a 3-hour session:
 
-| Time | Section |
-|---:|---|
-| 0:00–0:15 | Research questions and choosing tests |
-| 0:15–0:35 | Read, clean, and inspect Farkas |
-| 0:35–0:55 | Descriptive statistics, SD, SE, plotting |
-| 0:55–1:25 | t-tests, Welch test, assumptions |
+|      Time | Section                                       |
+|----------:|-----------------------------------------------|
+| 0:00–0:15 | Research questions and choosing tests         |
+| 0:15–0:35 | Read, clean, and inspect Farkas               |
+| 0:35–0:55 | Descriptive statistics, SD, SE, plotting      |
+| 0:55–1:25 | t-tests, Welch test, assumptions              |
 | 1:25–1:55 | CFU data, skew, log transformation, normality |
-| 1:55–2:20 | Wilcoxon and Kruskal-Wallis |
-| 2:20–2:45 | One-way and two-way ANOVA |
-| 2:45–3:00 | Correlation, regression, decision checklist |
+| 1:55–2:20 | Wilcoxon and Kruskal-Wallis                   |
+| 2:20–2:45 | One-way and two-way ANOVA                     |
+| 2:45–3:00 | Correlation, regression, decision checklist   |
 
 If students are newer to R, consider skipping regression diagnostics and focusing on interpretation of t-tests, ANOVA, and assumptions.
 
@@ -70,28 +70,28 @@ list.files()
 
 If students cannot read the files, the issue is usually one of:
 
-- the file is not in the working directory;
-- the file name has changed;
-- they opened R outside the project folder;
-- the Excel file is open elsewhere and locked.
+-   the file is not in the working directory;
+-   the file name has changed;
+-   they opened R outside the project folder;
+-   the Excel file is open elsewhere and locked.
 
 # Exercise 1: choose the test
 
 Student prompt:
 
-| Dataset | Question |
-|---|---|
-| Farkas | Do Control and AD animals differ in alternation? |
-| Farkas | Does alternation depend on genotype and age? |
-| Farkas | Is locomotion associated with alternation? |
-| CFU | Do bacterial counts differ between genotypes at one time point? |
-| CFU | Are raw CFU counts skewed? |
-| CFU | Does log10 bacterial load depend on genotype and time? |
+| Dataset | Question                                                        |
+|---------|-----------------------------------------------------------------|
+| Farkas  | Do Control and AD animals differ in alternation?                |
+| Farkas  | Does alternation depend on genotype and age?                    |
+| Farkas  | Is locomotion associated with alternation?                      |
+| CFU     | Do bacterial counts differ between genotypes at one time point? |
+| CFU     | Are raw CFU counts skewed?                                      |
+| CFU     | Does log10 bacterial load depend on genotype and time?          |
 
 ## Suggested answers
 
 | Dataset | Question | Response | Explanatory variable(s) | Suggested test |
-|---|---|---|---|---|
+|----|----|----|----|----|
 | Farkas | Do Control and AD animals differ in alternation? | `alternation` | `genotype` | Welch two-sample t-test |
 | Farkas | Does alternation depend on genotype and age? | `alternation` | `genotype`, `age` | Two-way ANOVA |
 | Farkas | Is locomotion associated with alternation? | `alternation` and `locomotion` | continuous-continuous relationship | Pearson/Spearman correlation or linear regression |
@@ -103,10 +103,10 @@ Student prompt:
 
 Push students to distinguish:
 
-- comparing groups;
-- modelling multiple factors;
-- testing associations between continuous variables;
-- assessing assumptions.
+-   comparing groups;
+-   modelling multiple factors;
+-   testing associations between continuous variables;
+-   assessing assumptions.
 
 Many students will say "ANOVA" whenever they see multiple groups. Ask: "What is the response variable?" and "How many factors are involved?"
 
@@ -114,10 +114,10 @@ Many students will say "ANOVA" whenever they see multiple groups. Ask: "What is 
 
 Student task:
 
-1. Calculate mean, SD, SE, and sample size for `alternation` grouped by `age`.
-2. Make a boxplot of `alternation` by `age`.
-3. Which age group has the higher mean alternation?
-4. Are the groups very variable?
+1.  Calculate mean, SD, SE, and sample size for `alternation` grouped by `age`.
+2.  Make a boxplot of `alternation` by `age`.
+3.  Which age group has the higher mean alternation?
+4.  Are the groups very variable?
 
 ## Suggested code
 
@@ -143,20 +143,20 @@ Students should identify the age group with the higher mean from the output rath
 
 ## Teaching points
 
-- `SD` describes variability among observations.
-- `SE` describes uncertainty in the estimated mean.
-- Small `n` can produce large SE.
-- Plots and summaries should be interpreted together.
+-   `SD` describes variability among observations.
+-   `SE` describes uncertainty in the estimated mean.
+-   Small `n` can produce large SE.
+-   Plots and summaries should be interpreted together.
 
 # Exercise 3: t-test with sex
 
 Student task:
 
-1. Run a Welch t-test comparing `alternation` by `sex`.
-2. Make a boxplot.
-3. Make a Q-Q plot faceted by sex.
-4. Run Levene's test.
-5. Decide whether Welch's t-test seems reasonable.
+1.  Run a Welch t-test comparing `alternation` by `sex`.
+2.  Make a boxplot.
+3.  Make a Q-Q plot faceted by sex.
+4.  Run Levene's test.
+5.  Decide whether Welch's t-test seems reasonable.
 
 ## Suggested code
 
@@ -179,12 +179,12 @@ leveneTest(alternation ~ sex, data = farkas)
 
 A good answer should mention:
 
-- the test compares mean alternation between sex groups;
-- the t-test output gives a mean estimate for each group, a confidence interval, and a p-value;
-- the Q-Q plot should be used to check whether values are approximately normal within each group;
-- Levene's test assesses whether the spread is similar between groups;
-- Welch's test is robust to unequal variance, so it is usually acceptable even if Levene's test suggests some variance difference;
-- the decision should be based on plots, assumptions, and study design, not only one p-value.
+-   the test compares mean alternation between sex groups;
+-   the t-test output gives a mean estimate for each group, a confidence interval, and a p-value;
+-   the Q-Q plot should be used to check whether values are approximately normal within each group;
+-   Levene's test assesses whether the spread is similar between groups;
+-   Welch's test is robust to unequal variance, so it is usually acceptable even if Levene's test suggests some variance difference;
+-   the decision should be based on plots, assumptions, and study design, not only one p-value.
 
 ## Teaching note on Welch's t-test
 
@@ -196,12 +196,12 @@ Welch's t-test is an excellent default because it does not require equal varianc
 
 For an independent two-sample t-test:
 
-1. The response is continuous.
-2. Observations are independent.
-3. Groups are independent.
-4. Values are approximately normal within groups, especially with small samples.
-5. Student's t-test assumes equal variances.
-6. Welch's t-test does not assume equal variances.
+1.  The response is continuous.
+2.  Observations are independent.
+3.  Groups are independent.
+4.  Values are approximately normal within groups, especially with small samples.
+5.  Student's t-test assumes equal variances.
+6.  Welch's t-test does not assume equal variances.
 
 ## Common misconception
 
@@ -217,10 +217,10 @@ More precise:
 
 Levene's test itself assumes:
 
-- independent observations;
-- a continuous numeric response;
-- categorical groups;
-- no extreme outliers that completely dominate spread estimates.
+-   independent observations;
+-   a continuous numeric response;
+-   categorical groups;
+-   no extreme outliers that completely dominate spread estimates.
 
 It is less sensitive to non-normality than Bartlett's test.
 
@@ -232,21 +232,21 @@ It is less sensitive to non-normality than Bartlett's test.
 
 Student task:
 
-1. Compare the histogram of raw CFU counts to the histogram of log10 CFU counts.
-2. Compare raw and log10 boxplots by genotype and time.
-3. Which scale looks easier to interpret?
-4. Which scale seems more appropriate for a parametric test?
+1.  Compare the histogram of raw CFU counts to the histogram of log10 CFU counts.
+2.  Compare raw and log10 boxplots by genotype and time.
+3.  Which scale looks easier to interpret?
+4.  Which scale seems more appropriate for a parametric test?
 
 ## Suggested answer
 
 A strong answer should say:
 
-- raw CFU counts are often right-skewed;
-- the raw scale may make smaller values hard to see if some counts are very large;
-- the log10 scale usually spreads lower values and compresses extreme high values;
-- log10 transformation often makes CFU data easier to visualise and closer to parametric assumptions;
-- the transformed scale should still be checked with plots and residuals;
-- log transformation makes biological sense when differences are multiplicative or span orders of magnitude.
+-   raw CFU counts are often right-skewed;
+-   the raw scale may make smaller values hard to see if some counts are very large;
+-   the log10 scale usually spreads lower values and compresses extreme high values;
+-   log10 transformation often makes CFU data easier to visualise and closer to parametric assumptions;
+-   the transformed scale should still be checked with plots and residuals;
+-   log transformation makes biological sense when differences are multiplicative or span orders of magnitude.
 
 ## Teaching note
 
@@ -258,10 +258,10 @@ Student task:
 
 At a CFU time point:
 
-1. run Welch t-test on `bact_n_log10 ~ genotype`;
-2. run Wilcoxon rank-sum test on `bact_n_log10 ~ genotype`;
-3. compare outputs;
-4. decide which to report.
+1.  run Welch t-test on `bact_n_log10 ~ genotype`;
+2.  run Wilcoxon rank-sum test on `bact_n_log10 ~ genotype`;
+3.  compare outputs;
+4.  decide which to report.
 
 ## Suggested code
 
@@ -284,13 +284,13 @@ Students should not simply choose the test with the smaller p-value.
 
 A good answer should mention:
 
-- whether the plotted distributions are skewed or have outliers;
-- whether sample sizes are small;
-- whether log transformation makes the data look reasonable;
-- Welch t-test compares group means on the log scale;
-- Wilcoxon compares ranks and is less sensitive to outliers;
-- if the tests agree, the conclusion is more robust;
-- if they disagree, inspect the plot and clarify the question.
+-   whether the plotted distributions are skewed or have outliers;
+-   whether sample sizes are small;
+-   whether log transformation makes the data look reasonable;
+-   Welch t-test compares group means on the log scale;
+-   Wilcoxon compares ranks and is less sensitive to outliers;
+-   if the tests agree, the conclusion is more robust;
+-   if they disagree, inspect the plot and clarify the question.
 
 ## Suggested wording
 
@@ -302,19 +302,19 @@ Student task:
 
 Using the Farkas one-way ANOVA output:
 
-1. What is the response variable?
-2. What is the grouping variable?
-3. How many groups are being compared?
-4. What does the ANOVA p-value mean?
-5. Why might we need Tukey's test afterward?
+1.  What is the response variable?
+2.  What is the grouping variable?
+3.  How many groups are being compared?
+4.  What does the ANOVA p-value mean?
+5.  Why might we need Tukey's test afterward?
 
 ## Suggested answers
 
-1. Response variable: `alternation`.
-2. Grouping variable: `genotype_age`.
-3. Number of groups: the number of unique genotype-age combinations.
-4. The ANOVA p-value tests whether there is evidence that at least one group mean differs from the others.
-5. Tukey's test is needed because ANOVA does not identify which specific groups differ.
+1.  Response variable: `alternation`.
+2.  Grouping variable: `genotype_age`.
+3.  Number of groups: the number of unique genotype-age combinations.
+4.  The ANOVA p-value tests whether there is evidence that at least one group mean differs from the others.
+5.  Tukey's test is needed because ANOVA does not identify which specific groups differ.
 
 ## Teaching note
 
@@ -330,10 +330,10 @@ Student task:
 
 At one CFU time point:
 
-1. run one-way ANOVA on `bact_n_log10`;
-2. run Kruskal-Wallis on `bact_n_log10`;
-3. compare p-values;
-4. decide what to report.
+1.  run one-way ANOVA on `bact_n_log10`;
+2.  run Kruskal-Wallis on `bact_n_log10`;
+3.  compare p-values;
+4.  decide what to report.
 
 ## Suggested code
 
@@ -348,12 +348,12 @@ kruskal.test(bact_n_log10 ~ genotype, data = cfu_one_time)
 
 A good answer should mention:
 
-- one-way ANOVA compares group means;
-- Kruskal-Wallis compares ranks/distributions;
-- both assume independent observations;
-- if log10 values look roughly symmetric with similar spreads, ANOVA may be reasonable;
-- if there are skewed groups or strong outliers, Kruskal-Wallis may be more appropriate;
-- if there are repeated measurements or batch effects, neither simple test may be fully adequate.
+-   one-way ANOVA compares group means;
+-   Kruskal-Wallis compares ranks/distributions;
+-   both assume independent observations;
+-   if log10 values look roughly symmetric with similar spreads, ANOVA may be reasonable;
+-   if there are skewed groups or strong outliers, Kruskal-Wallis may be more appropriate;
+-   if there are repeated measurements or batch effects, neither simple test may be fully adequate.
 
 ## Teaching note
 
@@ -365,12 +365,12 @@ Student task:
 
 For either Farkas or CFU:
 
-1. What are the two explanatory variables?
-2. What is the response variable?
-3. Is there evidence of a main effect of the first factor?
-4. Is there evidence of a main effect of the second factor?
-5. Is there evidence of an interaction?
-6. What would an interaction mean biologically?
+1.  What are the two explanatory variables?
+2.  What is the response variable?
+3.  Is there evidence of a main effect of the first factor?
+4.  Is there evidence of a main effect of the second factor?
+5.  Is there evidence of an interaction?
+6.  What would an interaction mean biologically?
 
 ## Suggested answers: Farkas model
 
@@ -380,11 +380,11 @@ Model:
 aov(alternation ~ genotype * age, data = farkas)
 ```
 
-- Response: `alternation`.
-- Explanatory variables: `genotype`, `age`.
-- Main effect of genotype: asks whether alternation differs by genotype, averaged over age.
-- Main effect of age: asks whether alternation differs by age, averaged over genotype.
-- Interaction: asks whether the genotype difference changes depending on age.
+-   Response: `alternation`.
+-   Explanatory variables: `genotype`, `age`.
+-   Main effect of genotype: asks whether alternation differs by genotype, averaged over age.
+-   Main effect of age: asks whether alternation differs by age, averaged over genotype.
+-   Interaction: asks whether the genotype difference changes depending on age.
 
 Biological interpretation of interaction:
 
@@ -398,11 +398,11 @@ Model:
 aov(bact_n_log10 ~ genotype * hours, data = cfu)
 ```
 
-- Response: `bact_n_log10`.
-- Explanatory variables: `genotype`, `hours`.
-- Main effect of genotype: asks whether bacterial load differs by genotype, averaged over time.
-- Main effect of hours: asks whether bacterial load changes over time, averaged over genotype.
-- Interaction: asks whether the genotype effect depends on time.
+-   Response: `bact_n_log10`.
+-   Explanatory variables: `genotype`, `hours`.
+-   Main effect of genotype: asks whether bacterial load differs by genotype, averaged over time.
+-   Main effect of hours: asks whether bacterial load changes over time, averaged over genotype.
+-   Interaction: asks whether the genotype effect depends on time.
 
 Biological interpretation of interaction:
 
@@ -422,12 +422,12 @@ Student task:
 
 Using the Farkas dataset:
 
-1. Make a scatterplot of `locomotion` versus `alternation`.
-2. Run Pearson correlation.
-3. Run Spearman correlation.
-4. Run simple linear regression.
-5. Are locomotion and alternation associated?
-6. Does correlation imply causation?
+1.  Make a scatterplot of `locomotion` versus `alternation`.
+2.  Run Pearson correlation.
+3.  Run Spearman correlation.
+4.  Run simple linear regression.
+5.  Are locomotion and alternation associated?
+6.  Does correlation imply causation?
 
 ## Suggested code
 
@@ -448,25 +448,25 @@ summary(mod_lm)
 
 A good answer should include:
 
-- direction of the association, if any;
-- whether Pearson and Spearman give similar conclusions;
-- the regression slope direction;
-- whether the p-value suggests evidence of association;
-- whether the scatterplot supports the result;
-- clear statement that correlation does not imply causation.
+-   direction of the association, if any;
+-   whether Pearson and Spearman give similar conclusions;
+-   the regression slope direction;
+-   whether the p-value suggests evidence of association;
+-   whether the scatterplot supports the result;
+-   clear statement that correlation does not imply causation.
 
 ## Teaching note
 
 If Pearson and Spearman differ, use that as a teachable moment:
 
-- Pearson is sensitive to linearity and outliers.
-- Spearman captures monotonic relationships using ranks.
-- Plotting is essential.
+-   Pearson is sensitive to linearity and outliers.
+-   Spearman captures monotonic relationships using ranks.
+-   Plotting is essential.
 
 # Final practice activity: suggested completed table
 
 | Dataset | Question | Response | Explanatory variable(s) | Suggested test |
-|---|---|---|---|---|
+|----|----|----|----|----|
 | Farkas | Do genotypes differ in alternation? | `alternation` | `genotype` | Welch t-test |
 | Farkas | Does alternation differ across genotype-age groups? | `alternation` | `genotype_age` | One-way ANOVA |
 | Farkas | Does alternation depend on genotype and age? | `alternation` | `genotype`, `age` | Two-way ANOVA |
@@ -480,23 +480,23 @@ If Pearson and Spearman differ, use that as a teachable moment:
 
 ## Welch t-test
 
-> We compared alternation scores between genotypes using Welch's two-sample t-test. Welch's test was used because it does not assume equal variances between groups. The test showed [evidence/no evidence] of a difference in mean alternation between genotypes, t(df) = ..., p = ....
+> We compared alternation scores between genotypes using Welch's two-sample t-test. Welch's test was used because it does not assume equal variances between groups. The test showed \[evidence/no evidence\] of a difference in mean alternation between genotypes, t(df) = ..., p = ....
 
 ## Wilcoxon rank-sum test
 
-> We compared log10 bacterial counts between genotypes at a single time point using a Wilcoxon rank-sum test. This nonparametric test was used because the data showed skew and/or potential outliers. The test showed [evidence/no evidence] of a difference between genotype groups, W = ..., p = ....
+> We compared log10 bacterial counts between genotypes at a single time point using a Wilcoxon rank-sum test. This nonparametric test was used because the data showed skew and/or potential outliers. The test showed \[evidence/no evidence\] of a difference between genotype groups, W = ..., p = ....
 
 ## One-way ANOVA
 
-> We used one-way ANOVA to test whether alternation differed among genotype-age groups. The ANOVA showed [evidence/no evidence] that at least one group mean differed, F(df_between, df_within) = ..., p = .... Tukey's post-hoc test was then used to compare specific groups.
+> We used one-way ANOVA to test whether alternation differed among genotype-age groups. The ANOVA showed \[evidence/no evidence\] that at least one group mean differed, F(df_between, df_within) = ..., p = .... Tukey's post-hoc test was then used to compare specific groups.
 
 ## Two-way ANOVA
 
-> We used two-way ANOVA to test the effects of genotype, age, and their interaction on alternation. The interaction term tested whether the genotype effect differed across age groups. The model showed [summarise main effects and interaction].
+> We used two-way ANOVA to test the effects of genotype, age, and their interaction on alternation. The interaction term tested whether the genotype effect differed across age groups. The model showed \[summarise main effects and interaction\].
 
 ## Correlation/regression
 
-> We tested whether locomotion was associated with alternation using Pearson correlation and simple linear regression. The analysis showed [evidence/no evidence] of a relationship between locomotion and alternation. This association should not be interpreted as evidence that locomotion causes changes in alternation.
+> We tested whether locomotion was associated with alternation using Pearson correlation and simple linear regression. The analysis showed \[evidence/no evidence\] of a relationship between locomotion and alternation. This association should not be interpreted as evidence that locomotion causes changes in alternation.
 
 # Common issues and fixes
 
@@ -573,12 +573,12 @@ End with the key message:
 
 The Chenoweth and Willemsen datasets can be introduced later for:
 
-- reshaping Prism-style data;
-- time-course data;
-- area under the curve;
-- repeated measures;
-- mixed-effects models;
-- modelling curve shapes rather than simple group means.
+-   reshaping Prism-style data;
+-   time-course data;
+-   area under the curve;
+-   repeated measures;
+-   mixed-effects models;
+-   modelling curve shapes rather than simple group means.
 
 Suggested title:
 
