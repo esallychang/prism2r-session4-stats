@@ -1,0 +1,885 @@
+---
+title: "Kruskal-Wallis Test Across Time Points"
+subtitle: "Using the CFU dataset to compare more than two categories"
+author: "HAB R Workshop"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    theme: cosmo
+editor: visual
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+In this vignette, we will use the **Simoes CFU dataset** to show how the **Kruskal-Wallis test** can be useful when we want to compare a numeric response across **more than two categories**.
+
+In the previous examples, we often compared groups using variables such as genotype. Here, we will focus on the **time variable**:
+
+```{r, eval=FALSE}
+hours
+```
+
+The main question will be:
+
+> Does bacterial load differ across time points?
+
+This is a useful example because `hours` usually has more than two categories. That makes it a natural setting for Kruskal-Wallis, which can compare a numeric response across three or more independent groups.
+
+# Learning objectives
+
+By the end of this vignette, you should be able to:
+
+-   explain why Kruskal-Wallis is useful for comparing more than two groups;
+-   use a time variable as the grouping variable in a Kruskal-Wallis test;
+-   identify the response and grouping variables in the formula;
+-   plot bacterial load across time points;
+-   run Kruskal-Wallis using `kruskal.test()`;
+-   interpret the Kruskal-Wallis output;
+-   understand why a significant Kruskal-Wallis test does not identify which time points differ;
+-   run pairwise Wilcoxon tests as follow-up comparisons;
+-   apply p-value correction for multiple comparisons;
+-   explain why true time-series or repeated-measures data may require a more advanced model.
+
+# Dataset
+
+The dataset file is:
+
+```{r, eval=FALSE}
+CFU_SA_Simoes.xls
+```
+
+The expected columns are:
+
+| Column        | Meaning                           |
+|---------------|-----------------------------------|
+| `Repeat`      | experimental repeat or batch      |
+| `Genotype`    | genotype or experimental group    |
+| `Hours`       | time point                        |
+| `BactN`       | raw bacterial count               |
+| `BactN_log10` | log10-transformed bacterial count |
+
+After cleaning names with `janitor::clean_names()`, we expect:
+
+| Original name | Cleaned name   |
+|---------------|----------------|
+| `Repeat`      | `repeat`       |
+| `Genotype`    | `genotype`     |
+| `Hours`       | `hours`        |
+| `BactN`       | `bact_n`       |
+| `BactN_log10` | `bact_n_log10` |
+
+# Setup
+
+Load the packages.
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(janitor)
+```
+
+We will also use `ggpubr` and `rstatix` for optional plotting and tidy test outputs.
+
+```{r, eval=FALSE}
+install.packages("ggpubr")
+install.packages("rstatix")
+```
+
+```{r}
+library(ggpubr)
+library(rstatix)
+```
+
+# Read and prepare the data
+
+Read the Excel file.
+
+```{r}
+cfu_raw <- read_excel("CFU_SA_Simoes.xls", sheet = 1)
+
+cfu_raw
+```
+
+Clean the column names.
+
+```{r}
+cfu <- cfu_raw %>%
+  clean_names()
+
+glimpse(cfu)
+```
+
+Convert grouping variables to factors.
+
+```{r}
+cfu <- cfu %>%
+  mutate(
+    repeat = factor(repeat),
+    genotype = factor(genotype),
+    hours = factor(hours)
+  )
+
+glimpse(cfu)
+```
+
+Check the available time points.
+
+```{r}
+cfu %>%
+  count(hours)
+```
+
+Check the combination of genotype and time.
+
+```{r}
+cfu %>%
+  count(genotype, hours)
+```
+
+# Why focus on the time variable?
+
+The Kruskal-Wallis test is especially useful to introduce when the grouping variable has **more than two categories**.
+
+For example, if `hours` has time points such as:
+
+```{r, eval=FALSE}
+0, 2, 4, 8, 24
+```
+
+then we are not comparing just two groups. We are comparing bacterial load across several time categories.
+
+A t-test is for comparing two groups. Kruskal-Wallis can handle more than two groups.
+
+# Important framing
+
+In this vignette, we will initially treat `hours` as a **categorical grouping variable**.
+
+That means we are asking:
+
+> Are bacterial counts different among the time-point groups?
+
+This is not the same as modelling a continuous time trend.
+
+For example:
+
+```{r, eval=FALSE}
+bact_n_log10 ~ hours
+```
+
+with `hours` as a factor asks whether bacterial load differs across time categories.
+
+A regression model such as:
+
+```{r, eval=FALSE}
+bact_n_log10 ~ numeric_hours
+```
+
+would ask whether bacterial load changes linearly with time.
+
+Those are related but different questions.
+
+# Raw versus log10 CFU counts
+
+CFU counts are often skewed and can span several orders of magnitude.
+
+First, compare raw and log10-transformed counts.
+
+## Raw counts across time
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  labs(
+    title = "Raw bacterial counts across time points",
+    x = "Hours",
+    y = "Raw bacterial count"
+  ) +
+  theme_classic()
+```
+
+## log10 counts across time
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  labs(
+    title = "log10 bacterial counts across time points",
+    x = "Hours",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Discussion prompt
+
+Compare the raw and log10 plots.
+
+-   Which scale is easier to interpret?
+-   Does the raw count scale make some groups hard to see?
+-   Does the log10 scale make the spread more comparable?
+-   Which scale would you use for the Kruskal-Wallis example?
+
+For the rest of the vignette, we will use:
+
+```{r, eval=FALSE}
+bact_n_log10
+```
+
+because the log10 scale is often easier to interpret for CFU-style data.
+
+# Kruskal-Wallis across time points
+
+The main question is:
+
+> Does log10 bacterial load differ across time points?
+
+The response variable is:
+
+```{r, eval=FALSE}
+bact_n_log10
+```
+
+The grouping variable is:
+
+```{r, eval=FALSE}
+hours
+```
+
+So the formula is:
+
+```{r, eval=FALSE}
+bact_n_log10 ~ hours
+```
+
+# Run the Kruskal-Wallis test
+
+```{r}
+kw_time <- kruskal.test(bact_n_log10 ~ hours, data = cfu)
+
+kw_time
+```
+
+# Understanding the output
+
+The output includes:
+
+| Output                       | Meaning                              |
+|------------------------------|--------------------------------------|
+| `Kruskal-Wallis chi-squared` | test statistic                       |
+| `df`                         | degrees of freedom                   |
+| `p-value`                    | evidence against the null hypothesis |
+
+The null hypothesis is:
+
+> The distribution of log10 bacterial counts is similar across all time points.
+
+A small p-value suggests:
+
+> At least one time point tends to have higher or lower log10 bacterial counts than another time point.
+
+# What does the Kruskal-Wallis test tell us?
+
+The Kruskal-Wallis test gives an **overall test**.
+
+It tells us whether there is evidence that bacterial load differs somewhere among the time points.
+
+It does **not** tell us which specific time points differ from each other.
+
+For example, it does not directly say whether:
+
+-   0 h differs from 2 h;
+-   2 h differs from 4 h;
+-   4 h differs from 8 h;
+-   8 h differs from 24 h.
+
+To ask those questions, we need follow-up pairwise comparisons.
+
+# Why this is useful for more than two categories
+
+If there are five time points, there are many possible pairwise comparisons.
+
+For five groups, the number of pairwise comparisons is:
+
+```{r}
+choose(length(levels(cfu$hours)), 2)
+```
+
+That means running separate tests for every pair of time points can quickly become messy.
+
+Kruskal-Wallis gives us one overall test first.
+
+If the overall test suggests differences among time points, then we can follow up with pairwise comparisons.
+
+# Pairwise Wilcoxon tests after Kruskal-Wallis
+
+After Kruskal-Wallis, a common follow-up approach is pairwise Wilcoxon rank-sum tests.
+
+```{r}
+pairwise.wilcox.test(
+  x = cfu$bact_n_log10,
+  g = cfu$hours,
+  p.adjust.method = "BH"
+)
+```
+
+## What this code does
+
+-   `x = cfu$bact_n_log10` gives the numeric response.
+-   `g = cfu$hours` gives the time-point groups.
+-   `p.adjust.method = "BH"` adjusts p-values using the Benjamini-Hochberg method.
+
+# Why adjust p-values?
+
+When we compare several pairs of time points, we are running multiple tests.
+
+Each test has some chance of a false positive. As the number of tests increases, the chance of at least one false positive also increases.
+
+P-value adjustment helps reduce this problem.
+
+Common methods include:
+
+| Method | Description |
+|----|----|
+| `"bonferroni"` | Very conservative; controls family-wise error rate |
+| `"holm"` | Less conservative than Bonferroni; controls family-wise error rate |
+| `"BH"` | Benjamini-Hochberg; controls false discovery rate |
+
+# Tidy pairwise results with `rstatix`
+
+The `rstatix` package gives a tidy output that is easier to read and plot.
+
+```{r}
+pairwise_time <- cfu %>%
+  pairwise_wilcox_test(
+    bact_n_log10 ~ hours,
+    p.adjust.method = "BH"
+  )
+
+pairwise_time
+```
+
+The output includes:
+
+| Column         | Meaning                                      |
+|----------------|----------------------------------------------|
+| `group1`       | first time point                             |
+| `group2`       | second time point                            |
+| `p`            | raw p-value                                  |
+| `p.adj`        | adjusted p-value                             |
+| `p.adj.signif` | significance label based on adjusted p-value |
+
+# Plot Kruskal-Wallis result
+
+We can add the overall Kruskal-Wallis p-value to the plot using `ggpubr`.
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_compare_means(
+    method = "kruskal.test",
+    label = "p.format"
+  ) +
+  labs(
+    title = "Kruskal-Wallis test across time points",
+    x = "Hours",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+# Add pairwise adjusted p-values to the plot
+
+If there are many time points, adding all pairwise comparisons can make the plot difficult to read.
+
+Still, this is useful to demonstrate the idea.
+
+First, add y-axis positions.
+
+```{r}
+pairwise_time_plot <- pairwise_time %>%
+  add_xy_position(x = "hours")
+
+pairwise_time_plot
+```
+
+Then add adjusted p-values to the plot.
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_pvalue_manual(
+    pairwise_time_plot,
+    label = "p.adj",
+    tip.length = 0.01
+  ) +
+  labs(
+    title = "Pairwise Wilcoxon tests across time points",
+    subtitle = "Adjusted p-values shown",
+    x = "Hours",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Teaching caution
+
+This plot can become crowded if there are many time points.
+
+In a real report, it may be better to:
+
+-   show only planned comparisons;
+-   show only comparisons against baseline;
+-   show only adjacent time comparisons;
+-   put the full pairwise table in the supplement;
+-   use a model that directly addresses the time-course question.
+
+# Planned comparisons: compare each time point to baseline
+
+Often, the biological question is not every possible time-point comparison.
+
+Instead, we may want to compare each later time point to baseline.
+
+First, identify the baseline time point.
+
+```{r}
+levels(cfu$hours)
+```
+
+For this example, we will use the first factor level as the baseline.
+
+```{r}
+baseline_time <- levels(cfu$hours)[1]
+
+baseline_time
+```
+
+Select comparisons that involve baseline.
+
+```{r}
+baseline_comparisons <- pairwise_time_plot %>%
+  filter(group1 == baseline_time | group2 == baseline_time)
+
+baseline_comparisons
+```
+
+Plot only baseline comparisons.
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_pvalue_manual(
+    baseline_comparisons,
+    label = "p.adj",
+    tip.length = 0.01
+  ) +
+  labs(
+    title = "Comparisons against baseline time point",
+    subtitle = paste("Baseline =", baseline_time),
+    x = "Hours",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+# Planned comparisons: adjacent time points
+
+Another biologically meaningful approach is to compare adjacent time points.
+
+For example:
+
+-   first time point vs second time point;
+-   second time point vs third time point;
+-   third time point vs fourth time point.
+
+Create the adjacent comparisons.
+
+```{r}
+time_levels <- levels(cfu$hours)
+
+adjacent_pairs <- tibble(
+  group1 = head(time_levels, -1),
+  group2 = tail(time_levels, -1)
+)
+
+adjacent_pairs
+```
+
+Filter the pairwise results to adjacent comparisons.
+
+```{r}
+adjacent_comparisons <- pairwise_time_plot %>%
+  rowwise() %>%
+  filter(
+    any(
+      (group1 == adjacent_pairs$group1 & group2 == adjacent_pairs$group2) |
+        (group1 == adjacent_pairs$group2 & group2 == adjacent_pairs$group1)
+    )
+  ) %>%
+  ungroup()
+
+adjacent_comparisons
+```
+
+Plot adjacent comparisons.
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  stat_pvalue_manual(
+    adjacent_comparisons,
+    label = "p.adj",
+    tip.length = 0.01
+  ) +
+  labs(
+    title = "Adjacent time-point comparisons",
+    x = "Hours",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+# Stratifying by genotype
+
+So far, we have ignored genotype and asked whether bacterial load differs across time points overall.
+
+But students may ask:
+
+> Does bacterial load change over time within each genotype?
+
+That is a slightly different question.
+
+We can run Kruskal-Wallis separately within each genotype.
+
+```{r}
+kw_time_by_genotype <- cfu %>%
+  group_by(genotype) %>%
+  kruskal_test(bact_n_log10 ~ hours)
+
+kw_time_by_genotype
+```
+
+Adjust p-values across the genotype-specific tests.
+
+```{r}
+kw_time_by_genotype <- kw_time_by_genotype %>%
+  adjust_pvalue(method = "BH")
+
+kw_time_by_genotype
+```
+
+Plot time points faceted by genotype.
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  facet_wrap(~ genotype) +
+  labs(
+    title = "log10 bacterial counts across time within each genotype",
+    x = "Hours",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## Discussion prompt
+
+-   Does the pattern over time look similar for each genotype?
+-   Does one genotype appear to increase or decrease more strongly over time?
+-   Would separate Kruskal-Wallis tests answer the full biological question?
+-   What would we need to test whether the time pattern differs between genotypes?
+
+# Kruskal-Wallis versus two-way ANOVA-style thinking
+
+Kruskal-Wallis across time asks:
+
+> Do bacterial counts differ among time points?
+
+Kruskal-Wallis within genotype asks:
+
+> Within each genotype, do bacterial counts differ among time points?
+
+But if we want to ask:
+
+> Does the time pattern differ between genotypes?
+
+then we are asking about an **interaction** between genotype and time.
+
+A simple two-way ANOVA-style model on log10 counts is:
+
+```{r}
+mod_cfu_2way <- aov(bact_n_log10 ~ genotype * hours, data = cfu)
+
+summary(mod_cfu_2way)
+```
+
+This model asks:
+
+-   is there an overall genotype effect?
+-   is there an overall time effect?
+-   does the genotype effect depend on time?
+-   equivalently, does the time pattern depend on genotype?
+
+## Important note
+
+This model still assumes independent observations and reasonably appropriate residuals. It is a useful teaching step, but it may not be the final best analysis if the dataset has repeated measures, batches, or dependence among observations.
+
+# What if this were a true time series?
+
+A true time series usually means that observations are ordered in time and that measurements close together in time may be correlated.
+
+For example:
+
+-   bacterial load measured repeatedly from the same sample;
+-   measurements from the same mouse over time;
+-   repeated samples from the same culture flask;
+-   longitudinal patient measurements.
+
+In that case, we cannot always treat each row as independent.
+
+## Why independence matters
+
+Kruskal-Wallis assumes that observations are independent.
+
+If the same sample contributes multiple time points, then those measurements are linked.
+
+For example, the 2-hour measurement from Sample A is likely related to the 4-hour measurement from Sample A.
+
+Ignoring that relationship can make p-values too optimistic or misleading.
+
+# What are possible next steps for repeated measures?
+
+If the data are repeated measures or a real time series, possible next steps include:
+
+| Situation | Possible approach |
+|----|----|
+| Same subjects/samples measured at each time point | repeated-measures ANOVA or mixed-effects model |
+| Missing time points or unbalanced repeated measures | mixed-effects model |
+| Non-normal response with repeated measures | generalized linear mixed model or rank-based repeated-measures method |
+| Interest in trend over continuous time | regression or mixed-effects regression |
+| Interest in curve shape | time-course modelling, spline models, or area-under-curve summaries |
+| Interest in total response over time | AUC per independent replicate, then compare AUC values |
+
+# Example: treating time as numeric
+
+If `hours` can be interpreted as actual numeric time, we might model it as a continuous predictor.
+
+First, create a numeric time variable.
+
+```{r}
+cfu <- cfu %>%
+  mutate(
+    hours_numeric = as.numeric(as.character(hours))
+  )
+```
+
+Check the conversion.
+
+```{r}
+cfu %>%
+  distinct(hours, hours_numeric) %>%
+  arrange(hours_numeric)
+```
+
+Then fit a simple linear model.
+
+```{r}
+mod_time_numeric <- lm(bact_n_log10 ~ hours_numeric, data = cfu)
+
+summary(mod_time_numeric)
+```
+
+This asks:
+
+> Is there an approximately linear change in log10 bacterial count over time?
+
+But a linear trend may not capture the true shape of a biological time course.
+
+# Example: genotype-specific time trends
+
+We can include genotype and the genotype-by-time interaction.
+
+```{r}
+mod_time_genotype <- lm(bact_n_log10 ~ genotype * hours_numeric, data = cfu)
+
+summary(mod_time_genotype)
+```
+
+This asks:
+
+> Does the slope over time differ by genotype?
+
+This is conceptually similar to asking whether genotype changes the time trend.
+
+## Teaching caution
+
+This linear model treats time as continuous and assumes a straight-line relationship.
+
+If the biological response is curved, delayed, saturating, or otherwise nonlinear, a more flexible model may be needed.
+
+# Example: including repeat as a blocking factor
+
+If `repeat` is a batch or experimental repeat, one simple approach is to include it in the model.
+
+```{r}
+mod_time_repeat <- lm(bact_n_log10 ~ genotype * hours + repeat, data = cfu)
+
+summary(mod_time_repeat)
+anova(mod_time_repeat)
+```
+
+This is not the same as a mixed-effects model, but it introduces the idea that experimental repeats may need to be accounted for.
+
+# Mixed-effects model as a next step
+
+For a more advanced workshop, we might introduce mixed-effects models.
+
+For example, with the `lme4` package:
+
+```{r, eval=FALSE}
+install.packages("lme4")
+library(lme4)
+
+mod_mixed <- lmer(
+  bact_n_log10 ~ genotype * hours + (1 | repeat),
+  data = cfu
+)
+```
+
+This model includes:
+
+-   fixed effects for genotype, time, and their interaction;
+-   a random intercept for repeat.
+
+A mixed-effects model is useful when observations are grouped or repeated, such as measurements from the same experimental repeat, subject, or batch.
+
+## Teaching note
+
+Do not worry about mixed models in this basic workshop. The key message is:
+
+> Kruskal-Wallis is useful for comparing more than two independent groups, but repeated measurements or time-course structure often require a model that accounts for dependence among observations.
+
+# How to report the Kruskal-Wallis time-point analysis
+
+A short write-up might look like this:
+
+> We used a Kruskal-Wallis test to compare log10 bacterial counts across time points. This nonparametric test was used because bacterial count data can be skewed and because the time variable included more than two categories. The Kruskal-Wallis test showed \[evidence/no evidence\] that bacterial load differed among time points, χ²(df = ...) = ..., p = .... Pairwise Wilcoxon rank-sum tests with Benjamini-Hochberg correction were used for follow-up comparisons.
+
+If you include the repeated-measures caveat:
+
+> This analysis treats observations at different time points as independent. If the same samples or experimental units were measured repeatedly over time, a repeated-measures or mixed-effects model would be more appropriate.
+
+# Student exercise 1: identify the variables
+
+For the formula:
+
+```{r, eval=FALSE}
+kruskal.test(bact_n_log10 ~ hours, data = cfu)
+```
+
+Answer:
+
+1.  What is the response variable?
+2.  What is the grouping variable?
+3.  Why is Kruskal-Wallis more appropriate than a t-test here?
+4.  What is the null hypothesis?
+5.  What does a small p-value suggest?
+
+# Student exercise 2: compare raw and log scale
+
+Create two plots:
+
+```{r, eval=FALSE}
+ggplot(cfu, aes(x = hours, y = bact_n)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.1)
+
+ggplot(cfu, aes(x = hours, y = bact_n_log10)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.1)
+```
+
+Questions:
+
+1.  Which scale is easier to interpret?
+2.  Does the log scale reduce skew?
+3.  Which scale would you use for the Kruskal-Wallis example?
+4.  Why?
+
+# Student exercise 3: pairwise follow-up tests
+
+Run pairwise Wilcoxon tests across time points.
+
+```{r, eval=FALSE}
+pairwise.wilcox.test(
+  x = cfu$bact_n_log10,
+  g = cfu$hours,
+  p.adjust.method = "BH"
+)
+```
+
+Questions:
+
+1.  Why do we need p-value adjustment?
+2.  Which time-point comparisons have the smallest adjusted p-values?
+3.  Are all time points different from each other?
+4.  How would you summarise the pattern?
+
+# Student exercise 4: compare baseline-only and all-pairwise comparisons
+
+Create comparisons against baseline only.
+
+Questions:
+
+1.  Why might baseline comparisons be easier to interpret than all pairwise comparisons?
+2.  What is the biological question answered by baseline comparisons?
+3.  What is the biological question answered by adjacent time-point comparisons?
+4.  Which set of comparisons would you choose for a figure?
+
+# Student exercise 5: think about repeated measures
+
+Answer these questions:
+
+1.  What does the `repeat` column represent?
+2.  Are observations across time independent?
+3.  If the same experimental unit is measured at multiple time points, why is Kruskal-Wallis limited?
+4.  What kind of model might be a next step?
+5.  Why might a mixed-effects model be useful?
+
+# Student exercise 6: write a results paragraph
+
+Write 4–6 sentences describing the analysis.
+
+Include:
+
+-   the response variable;
+-   the grouping variable;
+-   why Kruskal-Wallis was used;
+-   the overall Kruskal-Wallis result;
+-   what pairwise tests were used;
+-   one caveat about independence or repeated measures.
+
+# Key takeaways
+
+-   Kruskal-Wallis is useful for comparing a numeric response across more than two groups.
+-   Using `hours` as the grouping variable shows how Kruskal-Wallis works with more than two categories.
+-   Kruskal-Wallis gives an overall test; it does not identify which groups differ.
+-   Pairwise Wilcoxon tests can be used as follow-up comparisons.
+-   Pairwise comparisons require p-value adjustment.
+-   For CFU data, log10 counts are often easier to interpret than raw counts.
+-   Treating time as categories is different from modelling a continuous time trend.
+-   If measurements are repeated from the same samples or experimental units, simple Kruskal-Wallis may not be enough.
+-   Repeated-measures ANOVA, mixed-effects models, regression over time, or AUC summaries may be appropriate next steps depending on the design.

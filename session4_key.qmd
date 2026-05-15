@@ -90,3 +90,45 @@ alt_test_combined %>% group_by(genotype_age) %>%
     .groups = "drop"
   )
 ```
+
+```{r}
+kw_time <- kruskal.test(bact_n_log10 ~ hours, data = cfu)
+
+kw_time
+```
+
+We can run Kruskal-Wallis separately within each genotype.
+
+```{r}
+kw_time_by_genotype <- cfu %>%
+  group_by(genotype) %>%
+  kruskal_test(bact_n_log10 ~ hours)
+
+kw_time_by_genotype
+```
+
+Adjust p-values across the genotype-specific tests.
+
+```{r}
+kw_time_by_genotype <- kw_time_by_genotype %>%
+  adjust_pvalue(method = "BH")
+
+kw_time_by_genotype
+```
+
+Plot time points faceted by genotype.
+
+```{r}
+ggplot(cfu, aes(x = hours, y = bact_n_log10)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.1, alpha = 0.7, size = 2) +
+  facet_wrap(~ genotype) +
+  labs(
+    title = "log10 bacterial counts across time within each genotype",
+    x = "Hours",
+    y = "log10 bacterial count"
+  ) +
+  theme_classic()
+```
+
+## 
